@@ -261,3 +261,22 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
     - The write-up's own findings agree with ours (ORB fails; opening reversals shrink after costs). Its staged plan
       (underlying edge → options → ML ranking) is right, and it stops at stage 2: there is no underlying edge to rank.
     FAIL.
+
+23. **Hero Zero (Sanket Thakar seminar slide)** (15 Dec; research/scripts/hero_zero.py, log hero_zero.log). Expiry day
+    only, ATM (~0.50 delta) CE and PE independently, buy on 10% "positive momentum" after 09:20, stop 20%, target 600%,
+    no re-entry, out 15:15; real 1-min options, 146 expiry days Aug 2023 - May 2026, Kite charges, 1 lot. The slide
+    doesn't define momentum, so 3 readings: A +10% over the 09:20 close; B +10% off the low since 09:20; C same with the
+    strike re-picked every minute.
+    - Rules as stated (2023-24 / 2025-26): A +₹108 / +₹182 a trade, B +₹150 / +₹136, C +₹166 / +₹114; t 0.3–0.6;
+      won 12–14%; next-minute fills about the same. All days trigger at least one side.
+    - The 600% target hit once in ~290 trades — at the money it is not a "hero zero"; the winners are 15:15 holds.
+    - Drop the best 5 trades and every reading is negative (−₹164 to −₹223); max drawdown ₹40k–55k on 1 lot.
+    - Random entry minute with the same strike and exits: −₹68 / −₹113 — momentum entry is ~₹250 better, within noise.
+    - Grid (momentum 5–30% x stop 10–50% x target 100–600%): best t 1.3; 50% stops always lose.
+    Small positive average from a few big expiry days, far from t 3. FAIL; no book.
+    - Reading D (15 Dec, operator: "test D, 10% in 5 minutes"): +10% vs the price N minutes earlier. 5 min: fixed ATM
+      +₹126 / +₹316, rolling ATM +₹4 / +₹388 a trade, t ≈ 1.0 over both periods, negative without the best 5 trades.
+      Every leg triggers, median 09:24 — in practice it buys both ATM options in the first minutes. Windows 3–15 min:
+      t rises to 2.1 at 10 min then drops to 0.5 at 12 and −0.3 at 15 — an isolated peak after ~20 tries, not an edge.
+      FAIL.
+
