@@ -44,6 +44,12 @@ watch). Anything else stays here. **Revisit** = the condition under which re-tes
 - **Vol-buy** (paper since 4 Dec): Deflated Sharpe 0.26–0.52 (bar 0.95), t 1.42 (bar 3) — see INDEX.md protocol and
   mind map study 20. Its paper trades from 7 Dec 2026 on are the only clean evidence; no real money on it.
 
+- **NIFTY expiry-eve strangle ±1% and SENSEX eve-close strangle** (selling; Deflated Sharpe 17 Dec,
+  `eve_strangle_dsr.py`): t 5.4 / 3.2 pass Harvey-Liu-Zhu, but DSR 0.83 / 0.79 at N ≈ 150 selling trials (bar 0.95);
+  NIFTY with stressed fills t 2.85, DSR 0.67. Every grid cell positive, so the premium is real; its size after real
+  fills is not settled (28 Nov real-price check: about half the backtest). Paper until ~20 more real weeks, or a
+  1-lot live trial on the operator's explicit call.
+
 ## What would reopen the buying question at all
 
 - A **new data source** not in any test: signed (buyer / seller initiated) option trades, full order-book history,

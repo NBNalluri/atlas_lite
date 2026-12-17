@@ -138,6 +138,7 @@ Return Predictability?* (JF 2016).
 | Final 2025-26, run once | `sell_final.py` | All 3 candidates FAIL (2026 −₹66.9k for k3 ±1.5%) | FAIL |
 | SENSEX weekly selling (BSE prices) | `sell_sensex.py` | Eve-close ±0.5% strangle +₹1,043 / +₹1,201 a week (t 3.2 / 3.3) | **PASS → SENSEX eve book** |
 | SENSEX eve on real minute data / modelled stops / why SENSEX | `eve_intraday.py`, `eve_stop_model.py`, `sensex_vs_nifty_iv.py` | +₹705 a week on real minutes (t 3.2) | PASS (confirms) |
+| … Deflated Sharpe before live (17 Dec) | `eve_strangle_dsr.py` | NIFTY eve ±1% (392 weeks 2019-26): t 5.4, DSR 0.98 / 0.83 / 0.44 at N 30 / 150 / 1,000; stressed fills t 2.85, DSR 0.85 / 0.67 / 0.46; all 30 grid cells positive, both halves t 3.8 / 3.9. SENSEX eve-close ±0.5% (143 weeks, real 1-min): t 3.2, DSR 0.92 / 0.79 / 0.66 at N 18 / 150 / 1,000; first half t 1.1, second 3.2 | **Below the 0.95 bar at a realistic N (~150)** — real, broad effect (every cell positive) but size uncertain; paper |
 | Expiry-afternoon straddle on recorded expiries | `sell_pm.py` | 13:00 → 15:10 +₹676 an expiry (10 expiries) | small sample |
 | Stress test of the expiry-selling core | `sell_stress.py` | See todo.md | — |
 | Intraday selling scalper (36 cells) | `sell_scalp_1m.py` | None passes | FAIL |
