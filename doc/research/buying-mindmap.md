@@ -279,4 +279,12 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
       Every leg triggers, median 09:24 — in practice it buys both ATM options in the first minutes. Windows 3–15 min:
       t rises to 2.1 at 10 min then drops to 0.5 at 12 and −0.3 at 15 — an isolated peak after ~20 tries, not an edge.
       FAIL.
+    - Outside tool's version (15 Dec screenshot: "buy 1 0.5Δ put, ~1 DTE, every Tue, TP 600%, SL 20%, checked at the
+      close, max 1d", 2008-2026, 526 trades, +₹49k, drawdown ₹1.64L, labelled NO EDGE): not a valid test of Hero Zero.
+      (1) Contracts that didn't exist: NIFTY weeklies start Feb 2019, and since Sep 2025 Tuesday IS expiry day, so a
+      ~1 DTE option bought at Tuesday's close doesn't exist (real nearest = 7 DTE) — e.g. 1 Dec 25900PE +₹14,421,
+      17 Nov 25400PE +₹10,270, which make most of the 2026 bar. (2) Black-Scholes at 0.85 x VIX, not real quotes —
+      flatters a buyer where real near-expiry premiums are rich. (3) Stops / targets checked once a day at the close:
+      an intraday 20% / 600% rule can't be tested that way; it becomes an overnight hold. (4) Lot 65 back to 2008.
+      Even at face value: design −₹143 (t −0.8), check +₹160 (t 0.6), profit factor 1.06.
 
