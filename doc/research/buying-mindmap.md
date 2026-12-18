@@ -298,3 +298,24 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
     adds nothing; the loss is the option cost (~₹200 a round trip at ±20–25% exits). The tool's 5 winning calls came in
     a rising week. FAIL.
 
+25. **Buy at any moment, exit at −2 / +5 points** (18 Dec; operator: "on one candle you can see low and high .. why
+    can't we buy at any given price and exit if 2 points down or 5 points up"; research/scripts/tight_bracket.py). A
+    candle's high and low are known only after it closes — buying 'at the low' is hindsight; a real buy gets the price
+    of the moment. ATM CE and PE bought every 5 min 09:20-15:00 on 712 days (~97k entries), real option minutes, slip
+    0.25 / 0.5 pt a side, Kite charges; candles holding both levels scored both ways. −2/+5: target first 27–31% of the
+    time vs 29% needed just to break even before costs — exactly a random walk's odds (stop / (stop + target)). Net
+    −₹85 to −₹137 a trade. Every other bracket (3/10, 5/15, 10/30, 5/5, 2/2, and NIFTY-point versions) −₹78 to −₹161,
+    both periods. A bracket only reshapes win rate vs win size; it cannot create an edge, and ~1.5–2 pts of costs a
+    round trip are as big as the 2-pt stop. FAIL.
+
+26. **'How HFT does it' on our own order-book tape** (18 Dec; research/scripts/hft_tape.py; 50 days of Kite 5-level
+    depth, 5 Oct - 17 Dec 2026, NIFTY ATM CE / PE + future (future from Dec), 122k samples every 5 s; fills at the real
+    bid / ask after 1 s, our real latency). (A) order-book imbalance on the option or the future: ≈ +0.03 pts at 5 s
+    top vs bottom decile — almost nothing; (B) lead-lag (index / future moved, option not yet): REAL, top decile
+    +0.15–0.20 pts at 5 s — but a taker round trip costs the 0.25 spread + ₹75 charges (₹40 brokerage, ₹18 STT, ₹17
+    exchange + GST) ≈ 1.4 pts, so every top-5% taker trade loses ₹68–132 in both halves; (C) passive bracket (join
+    the bid, exit +T / −S, the operator's idea as a market maker): 66% filled, −₹117 to −₹132 a trade for every T / S;
+    +0.1 to +0.5 pt targets can never beat ₹75 of charges. HFT firms earn 0.05–0.2 pts a trade because they pay almost
+    nothing per order (exchange members, no ₹20 brokerage), act in microseconds and are first in the queue; from a
+    retail account the same edges are 6–10x smaller than the cost. FAIL.
+
