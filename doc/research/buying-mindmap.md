@@ -288,3 +288,13 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
       an intraday 20% / 600% rule can't be tested that way; it becomes an overnight hold. (4) Lot 65 back to 2008.
       Even at face value: design −₹143 (t −0.8), check +₹160 (t 0.6), profit factor 1.06.
 
+24. **SMC order block + Fib discount/premium buyer** (18 Dec; an outside tool's paper algo, 5 paper trades +₹7,286,
+    80% won, never backtested; research/scripts/smc_ob_fib.py). The tool's rules exactly (09:45-11:30 / 13:30-14:30,
+    ATM CE / PE, max 3 a day, 8-min wait, skip < 20, no expiry entries after 13:00, +25% / −20% / 45 min / 15:14); the
+    signal by the standard SMC definition (break of structure -> last opposite candle = block; long when price returns
+    into a block that sits below 50% of the leg, short mirror), pivots 3 / 5 / 10 bars. Real option minutes, 712 days
+    Aug 2023 - Jul 2026: −₹157 to −₹294 a trade (t −3.5 to −5.3), 600–1,600 trades a period, won 35–39%, calls and puts
+    both negative in both periods. Random entries on the same schedule lose the same (−₹116 to −₹233): the signal
+    adds nothing; the loss is the option cost (~₹200 a round trip at ±20–25% exits). The tool's 5 winning calls came in
+    a rising week. FAIL.
+
