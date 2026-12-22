@@ -328,3 +328,27 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
     SPA 0.99–1.00; TEST: RC 1.000, SPA 0.99–1.00; a different "best" in each period. Vol-buy against only its own 48
     exits: RC 0.13, SPA 0.18 — the closest any buying rule came, still not significant, before counting the ~200 tries
     that produced it. FAIL: the best of the search does not beat doing nothing.
+
+28. **Outside option-buying strategies, all sources** (22 Dec; operator: "go through all possible sources github,
+    youtube ... and back test on options buying", "NIFTY is enough"; research/scripts/outside_buy_sweep.py on
+    optchart_kit.py, log outside_buy_sweep.log). A web pass catalogued 27 published rule sets (Quantsapp strategy pages,
+    AlgoTest docs / blog, TradingView scripts, vigneshA46 GitHub paper bots, Groww / Tradejini / Enrich blogs, Power of
+    Stocks 5 EMA via TradingView), excluding everything already tested. Gap they fill: earlier scans put the signal on
+    the INDEX chart; most of these put it on the OPTION PREMIUM chart (own VWAP, EMA9/21, RSI, first-candle line, own
+    09:15-09:30 range, closing day-high, CE − PE cross, straddle vs its VWAP). YouTube itself gave nothing usable (no
+    transcript or description could be fetched). Rules frozen from each source before the full run (a 1-in-40-day
+    crash check came first; only bug fixes after it, plus S27's ₹5 entry floor removed); vague parts fixed to the
+    common reading and written in the docstring; 30 variants, real 1-min option prices, 712 days, broker charges.
+    - **0 of 30 positive in both periods; all negative in 2025-26** (−₹62 to −₹506 a trade). Positive in 2023-24 only:
+      Options Vision 2nd premium high +₹107 → −₹506, OCO own 15-min range +₹61 → −₹347, Rs-80 day-high + RSI +₹23 →
+      −₹367, AlgoTest +20% momentum −₹83 → −₹62 (closest to zero, t −0.5).
+    - High win rate ≠ profit: buying below VWAP −1% and selling above +1% wins 73–75% of trades but loses −₹172 to
+      −₹237 a trade (t −4 to −5): many small wins, rare days that never revert.
+    - Against random entries (same count, ATM, same exits where possible) the rules are mixed: in 2025-26 about two
+      thirds lose less than random (by ₹30–200 a trade), the rest lose more — a little "colour" at best, never enough to
+      clear ~₹150 of spread and charges. Per-day t −0.8 to −10.9; Deflated Sharpe 0.00 for all but one 7-trade cell.
+    - The sources' own backtests agree: Quantsapp's 1-year NIFTY tests (Oct 2025 - Sep 2026) show PF 0.79-1.7, 5 of 7
+      negative after costs; the two positives fail here — first 5-min break 30/60 index pts (+₹2.9k on 246 trades
+      there) −₹429 / −₹253 a trade, VWAP + RSI-50 + volume (27 trades, two months there) −₹136 / −₹227 over 95 trades.
+    - Not run: premium Renko breakout (needs a >6-DTE contract with 14 days of history), expiry max pain (no OI after
+      2024). FAIL — the premium chart carries no more direction than the index chart.
