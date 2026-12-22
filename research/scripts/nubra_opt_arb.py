@@ -24,11 +24,12 @@ from __future__ import annotations
 import argparse
 import sys
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "/Users/babunalluri/MyWork/atlas_lite/research/scripts")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nubra_kit as nk  # noqa: E402
 from nubra_to_parquet import PQ  # noqa: E402
 

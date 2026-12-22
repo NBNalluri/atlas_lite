@@ -17,19 +17,20 @@ from __future__ import annotations
 import json
 import sys
 from collections import defaultdict
+from pathlib import Path
 from statistics import mean, median
 
 import numpy as np
 import pandas as pd
 
-sys.path.insert(0, "/Users/babunalluri/MyWork/atlas_lite/research/scripts")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nubra_kit as nk  # noqa: E402
 from nubra_to_parquet import PQ  # noqa: E402
 
 THRS = (1.0, 100.0, 300.0, 500.0)
 LATS = (0, 1, 2, 5)
 NOTIONAL = 100_000.0
-UNIV = json.load(open("/Users/babunalluri/MyWork/atlas_lite/data/arb_universe.json"))
+UNIV = json.load(open(Path(__file__).resolve().parents[2] / "data" / "arb_universe.json"))
 GROUP = {e["nse"]: g for g, es in UNIV.items() for e in es}
 
 

@@ -25,7 +25,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 
-ROOT = Path("/Users/babunalluri/MyWork/atlas_lite")
+ROOT = Path(__file__).resolve().parents[2]  # repo root (laptop or server)
 NUBRA_DIR = ROOT / "data" / "nubra"
 CRED_FILE = ROOT / "nubra_credentials"
 

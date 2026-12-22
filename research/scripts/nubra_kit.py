@@ -14,7 +14,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "/Users/babunalluri/MyWork/atlas_lite")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from atlas_lite.kite_charges import order_charges  # noqa: E402
 
 OPT_TXN = {"NSE": 0.0003553, "BSE": 0.000325}
@@ -48,5 +48,5 @@ def eq_order(px: float, qty: int, side: str, exch: str) -> float:
 
 
 def days(interval: str, group: str) -> list[str]:
-    root = Path("/Users/babunalluri/MyWork/atlas_lite/data/nubra/parquet") / interval / group
+    root = Path(__file__).resolve().parents[2] / "data" / "nubra" / "parquet" / interval / group
     return sorted(p.stem for p in root.glob("*.parquet"))
