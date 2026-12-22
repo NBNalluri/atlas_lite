@@ -344,55 +344,65 @@ async def api_cf() -> dict[str, Any]:
     return await asyncio.to_thread(_latest_watcher_report, "cf", "cf")
 
 
+def _nubra_paper_book(ledger_name: str, prefix: str = "") -> dict[str, Any]:
+    """A Nubra-feed paper book (research/scripts/nubra_box_paper.py, paper only, no orders): its ledger and the
+    logger's minute health file (fields under ``prefix`` for the stock-pair book)."""
+    path = DATA_DIR / ledger_name
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                rows.append(row)
+    except OSError:
+        pass
+    days = sorted({str(r.get("day")) for r in rows if _DAY_RE.fullmatch(str(r.get("day") or ""))})
+    health_files = sorted((DATA_DIR / "nubra" / "boxpaper").glob("box-*.health.jsonl"))
+    hday = health_files[-1].name[4:14] if health_files else None
+    day = max([d for d in (days[-1] if days else None, hday) if d], default=None)
+    if day is None:
+        return {"ok": True, "available": False}
+
+    def tally(rs: list[dict[str, Any]]) -> dict[str, Any]:
+        closes = [r for r in rs if r.get("event") == "close"]
+        pnl = [float(r.get("pnl") or 0) for r in closes]
+        return {"fills": len(closes), "skips": sum(1 for r in rs if r.get("event") == "skip"),
+                "pnl": round(sum(pnl), 2), "won": sum(1 for x in pnl if x > 0)}
+
+    today = [r for r in rows if r.get("day") == day]
+    health = None
+    hpath = DATA_DIR / "nubra" / "boxpaper" / f"box-{day}.health.jsonl"
+    try:
+        lines = hpath.read_text(encoding="utf-8").splitlines()
+        last = json.loads(lines[-1]) if lines else None
+        running = (time.time() - hpath.stat().st_mtime) < 180
+        if last is not None:
+            health = {"t": last.get("t"), "updates": last.get(f"{prefix}updates"),
+                      "age_ms_med": last.get(f"{prefix}age_ms_med"), "signals": last.get(f"{prefix}signals"),
+                      "open": last.get(f"{prefix}open")}
+    except (OSError, ValueError):
+        running = False
+    opens = sum(1 for r in today if r.get("event") == "open") - sum(1 for r in today if r.get("event") == "close")
+    last_row = max((r for r in today if r.get("event") in ("close", "skip")), key=lambda r: str(r.get("ts")),
+                   default=None)
+    return {"ok": True, "available": True, "day": day, "running": running, "health": health,
+            "today": {**tally(today), "open": max(opens, 0)}, "all_days": {**tally(rows), "days": len(days)},
+            "last": last_row and {k: last_row.get(k) for k in ("ts", "symbol", "event", "pnl", "reason")}}
+
+
 @app.get("/api/arb_box")
 async def api_arb_box() -> dict[str, Any]:
-    """Arb paper book: index option boxes / conversions on the Nubra feed (research/scripts/nubra_box_paper.py).
+    """Arb paper book: index option boxes / conversions on the Nubra feed (ledger data/paper_arb_box.jsonl)."""
+    return await asyncio.to_thread(_nubra_paper_book, "paper_arb_box.jsonl")
 
-    Paper only, no orders. Reads its ledger (data/paper_arb_box.jsonl) and the logger's minute health file.
-    """
 
-    def read() -> dict[str, Any]:
-        path = DATA_DIR / "paper_arb_box.jsonl"
-        rows: list[dict[str, Any]] = []
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(row, dict):
-                    rows.append(row)
-        except OSError:
-            pass
-        days = sorted({str(r.get("day")) for r in rows if _DAY_RE.fullmatch(str(r.get("day") or ""))})
-        health_files = sorted((DATA_DIR / "nubra" / "boxpaper").glob("box-*.health.jsonl"))
-        hday = health_files[-1].name[4:14] if health_files else None
-        day = max([d for d in (days[-1] if days else None, hday) if d], default=None)
-        if day is None:
-            return {"ok": True, "available": False}
-
-        def tally(rs: list[dict[str, Any]]) -> dict[str, Any]:
-            closes = [r for r in rs if r.get("event") == "close"]
-            pnl = [float(r.get("pnl") or 0) for r in closes]
-            return {"fills": len(closes), "skips": sum(1 for r in rs if r.get("event") == "skip"),
-                    "pnl": round(sum(pnl), 2), "won": sum(1 for x in pnl if x > 0)}
-
-        today = [r for r in rows if r.get("day") == day]
-        health = None
-        hpath = DATA_DIR / "nubra" / "boxpaper" / f"box-{day}.health.jsonl"
-        try:
-            lines = hpath.read_text(encoding="utf-8").splitlines()
-            health = json.loads(lines[-1]) if lines else None
-            running = (time.time() - hpath.stat().st_mtime) < 180
-        except (OSError, ValueError):
-            running = False
-        last = max((r for r in today if r.get("event") in ("close", "skip")), key=lambda r: str(r.get("ts")),
-                   default=None)
-        return {"ok": True, "available": True, "day": day, "running": running, "health": health,
-                "today": tally(today), "all_days": {**tally(rows), "days": len(days)},
-                "last": last and {k: last.get(k) for k in ("ts", "symbol", "event", "pnl", "reason")}}
-
-    return await asyncio.to_thread(read)
+@app.get("/api/arb_eq")
+async def api_arb_eq() -> dict[str, Any]:
+    """Arb paper book: NSE-BSE stock pairs on the Nubra feed (ledger data/paper_arb_eq.jsonl)."""
+    return await asyncio.to_thread(_nubra_paper_book, "paper_arb_eq.jsonl", "eq_")
 
 
 @app.get("/api/arb/trades")

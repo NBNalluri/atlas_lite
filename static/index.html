@@ -2578,6 +2578,9 @@
           <article class="book-card" data-src="arbBoxLine" data-title="Arb · boxes &amp; conversions · Nubra feed · paper">
             <div class="history-detail book-src" id="arbBoxLine">Arb · boxes &amp; conversions · Nubra feed · paper: —</div>
           </article>
+          <article class="book-card" data-src="arbEqLine" data-title="Arb · NSE–BSE stocks · Nubra feed · paper">
+            <div class="history-detail book-src" id="arbEqLine">Arb · NSE–BSE stocks · Nubra feed · paper: —</div>
+          </article>
         </div>
         <h3 class="agent-section-title">LLM buyer switches <span>real Kite orders · each switch is good for today only</span></h3>
         <div class="live-switches">
@@ -7592,30 +7595,37 @@
       return f.enabled ? ` · live ON today (${lv.lots} lot${lv.lots > 1 ? "s" : ""})` : "";
     }
 
-    async function loadArbBox() {
-      const line = document.getElementById("arbBoxLine");
+    async function loadNubraBook(elId, url, name, idle) {
+      const line = document.getElementById(elId);
       if (!line) return;
-      const name = "Arb · boxes & conversions · Nubra feed · paper";
       try {
-        const resp = await fetch("/api/arb_box");
+        const resp = await fetch(url);
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const d = await resp.json();
         if (!d.available) {
-          line.textContent = `${name} · no runs yet (laptop job research/scripts/nubra_box_paper.py; fills 1 s after a ₹100+ signal, held to expiry)`;
+          line.textContent = `${name} · ${idle}`;
           return;
         }
         const t = d.today || {};
         const a = d.all_days || {};
         const money = (x) => `${Number(x) >= 0 ? "+" : "−"}₹${Math.abs(Number(x || 0)).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
         const h = d.health;
-        const feed = h ? ` · feed ${h.t}: ${h.updates} quotes/min, age ${h.age_ms_med ?? "—"} ms` : "";
+        const feed = h && h.updates != null ? ` · feed ${h.t}: ${h.updates} quotes/min, age ${h.age_ms_med ?? "—"} ms` : "";
         const state = d.running ? "RUNNING" : "idle";
+        const open = t.open ? ` · ${t.open} open` : "";
         const last = d.last ? ` · last: ${d.last.symbol} ${d.last.event === "skip" ? "no fill" : money(d.last.pnl)}` : "";
-        line.textContent = `${name} · ${state} · ${d.day}: ${t.fills} fills, ${t.skips} no-fill, ${money(t.pnl)} (${t.won} won)` +
-          ` · all ${a.days} days: ${a.fills} fills ${money(a.pnl)}` + feed + last;
+        line.textContent = `${name} · ${state} · ${d.day}: ${t.fills} closed, ${t.skips} no-fill${open}, ${money(t.pnl)} (${t.won} won)` +
+          ` · all ${a.days} days: ${a.fills} closed ${money(a.pnl)}` + feed + last;
       } catch (err) {
         line.textContent = `${name} · status unavailable`;
       }
+    }
+
+    function loadArbBox() {
+      loadNubraBook("arbBoxLine", "/api/arb_box", "Arb · boxes & conversions · Nubra feed · paper",
+        "no runs yet (server job 09:13 weekdays; fills 1 s after a ₹100+ signal, held to expiry)");
+      loadNubraBook("arbEqLine", "/api/arb_eq", "Arb · NSE–BSE stocks · Nubra feed · paper",
+        "no runs yet (server job 09:13 weekdays; ₹1 lakh a trade, fills 1 s after a ₹100+ gap, exits when it reverses or 15:15)");
     }
 
     function renderExpirySell(elId, eb) {

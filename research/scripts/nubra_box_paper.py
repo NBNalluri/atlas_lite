@@ -33,6 +33,7 @@ import json
 import statistics
 import sys
 import threading
+import traceback
 import time
 from collections import defaultdict
 from datetime import date, datetime
@@ -263,12 +264,19 @@ def run_live(a):
     OUT.mkdir(parents=True, exist_ok=True)
     day = datetime.now(IST).strftime("%Y-%m-%d")
     log = Logger(chains, a.thr, OUT / f"box-{day}.jsonl", ledger=LEDGER)
+    eq = None
+    if a.eq:
+        from nubra_eq_paper import EqArb, load_pairs
+
+        pairs = load_pairs([g.strip() for g in a.eq.split(",") if g.strip()])
+        eq = EqArb(pairs, a.eq_thr, OUT / f"eq-{day}.jsonl")
+        print(f"NSE-BSE stock pairs: {len(pairs)} ({a.eq}), signal at est net >= Rs {a.eq_thr:.0f}", flush=True)
     lock = threading.Lock()
-    health = {"n": 0, "age": []}
+    health = {"n": 0, "age": [], "eq_n": 0, "eq_age": []}
 
     def on_book(m):
         r = route.get(m.ref_id)
-        if r is None:
+        if r is None and eq is None:
             return
         bid = m.bids[0] if m.bids else None
         ask = m.asks[0] if m.asks else None
@@ -277,6 +285,14 @@ def run_live(a):
         bq = bid.quantity if bid and bid.quantity else np.nan
         aq = ask.quantity if ask and ask.quantity else np.nan
         ts = float(m.timestamp or np.nan)
+        if r is None:
+            with lock:
+                if eq.update(m.ref_id, b, s, bq, aq, ts):
+                    health["eq_n"] += 1
+                    tn = nc.to_ns(m.timestamp)
+                    if tn:
+                        health["eq_age"].append((time.time_ns() - tn) / 1e6)
+            return
         with lock:
             ch, k, t = r
             if k == "FUT":
@@ -294,6 +310,11 @@ def run_live(a):
     sock.change_interval("orderbook", "100ms" if a.try_fast_orderbook else "1s")
     sock.change_orderbook_depth(1)
     sock.subscribe("orderbook", ref_ids=sorted(route))
+    if eq is not None:  # stocks after the option chains, in batches, so a refusal cannot touch the boxes
+        ids = sorted(eq.route)
+        for k in range(0, len(ids), 200):
+            time.sleep(0.5)
+            sock.subscribe("orderbook", ref_ids=ids[k:k + 200])
 
     hh, mm = map(int, a.until.split(":"))
     end = datetime.now(IST).replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp()
@@ -302,14 +323,24 @@ def run_live(a):
         while time.time() < end:
             time.sleep(TICK)
             with lock:
-                log.tick(time.time_ns())
+                now = time.time_ns()
+                for part in (log, eq):
+                    if part is None:
+                        continue
+                    try:
+                        part.tick(now)
+                    except Exception:  # one bad tick must not end the day's run
+                        traceback.print_exc()
             if time.time() >= next_h:
                 next_h += 60
                 with lock:
-                    ages, n = health["age"], health["n"]
-                    health.update(n=0, age=[])
+                    ages, n, eq_ages, eq_n = health["age"], health["n"], health["eq_age"], health["eq_n"]
+                    health.update(n=0, age=[], eq_n=0, eq_age=[])
                 line = {"t": datetime.now(IST).strftime("%H:%M"), "updates": n,
                         "age_ms_med": round(statistics.median(ages)) if ages else None, "signals": log.n_signals}
+                if eq is not None:
+                    line.update(eq_updates=eq_n, eq_age_ms_med=round(statistics.median(eq_ages)) if eq_ages else None,
+                                eq_signals=eq.n_signals, eq_open=sum(1 for p in eq.pos.values() if p["state"] != "entering"))
                 with open(OUT / f"box-{day}.health.jsonl", "a") as f:
                     f.write(json.dumps(line) + "\n")
                 print(line, flush=True)
@@ -317,6 +348,8 @@ def run_live(a):
         print("stopped")
     finally:
         log.close()
+        if eq is not None:
+            eq.close(time.time_ns())
         try:
             sock.close()
         except Exception:
@@ -389,6 +422,8 @@ def main():
     ap.add_argument("--until", default="15:30", help="IST stop time")
     ap.add_argument("--conv", action="store_true", help="month-end chain + front future: conversions / reversals")
     ap.add_argument("--sensex", action="store_true")
+    ap.add_argument("--eq", default="", help="NSE-BSE stock-pair paper book: universe groups, e.g. large,mid,small")
+    ap.add_argument("--eq-thr", type=float, default=100.0, help="stock pair: est net Rs (Rs 1 lakh a trade) to signal")
     ap.add_argument("--try-fast-orderbook", action="store_true", help="ask for 100 ms order book pushes")
     ap.add_argument("--replay", help="YYYY-MM-DD: dry run on the 1 s history instead of the live feed")
     ap.add_argument("--report", type=Path)
