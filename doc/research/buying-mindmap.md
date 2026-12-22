@@ -352,3 +352,22 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
       there) −₹429 / −₹253 a trade, VWAP + RSI-50 + volume (27 trades, two months there) −₹136 / −₹227 over 95 trades.
     - Not run: premium Renko breakout (needs a >6-DTE contract with 14 days of history), expiry max pain (no OI after
       2024). FAIL — the premium chart carries no more direction than the index chart.
+
+29. **YouTube option-buying videos** (22 Dec; study 28 could not read YouTube; research/scripts/youtube_buy_sweep.py,
+    log youtube_buy_sweep.log). Captions were refused (HTTP 429, also with browser impersonation), so rules come from
+    the videos' own descriptions and chapter titles (yt-dlp metadata, 21 videos found by search, 16 readable). Testable
+    from text: 5 videos, 6 variants; rules frozen, vague parts fixed to a stated reading. NIFTY, real 1-min options,
+    712 days, broker charges, 1 lot.
+    - **BTST "50% premium trigger"** (Trading Edge by PhonePe Invest, 81k views, claims a 2019-26 backtest): ₹50-75
+      CE / PE marked at 09:20, buy at +50%, stop −50%, target +75 pts, else next day 09:25. All days −₹131 / −₹203 a
+      trade (t −0.6 / −0.9, 43% / 41% won); day before expiry only −₹332 / −₹614. Random entries with the same exits
+      +₹183 / −₹170 — the trigger adds nothing. (Our option minutes start Jul 2023, so their 2019-22 years can't be
+      checked.)
+    - EMA 9/21 cross + VWAP, 5-min, 1:2 (SAHI / "₹10k" videos): −₹157 / −₹208 (t −1.8 / −3.4).
+    - 2-day trend + 09:40 range retest (Trading With Sidhant): −₹213 / −₹161.
+    - EMA 9/21 crossover, 15-min (Trading with Groww; their spot backtest +10,855 pts gross 2020-26): options −₹191 /
+      −₹37. In NIFTY points the same trades make +4.9 / +8.9 a trade (t 1.0 / 1.7) — their gross edge exists but is
+      not significant and is below any vehicle's cost (ATM option spread + charges + decay; futures 10-17 pts).
+    - Fib 50-61.8% pullback + EMA 8/21 cloud (Dhan Tamil): −₹117 / −₹31.
+    - Not testable from text: the most-viewed (Pushkar Raj Thakur "Sniper scalping" 428k, AbhishekXTrades 139k),
+      paid indicators, AlgoTest portfolio (rules only spoken). FAIL.
