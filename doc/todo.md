@@ -29,6 +29,16 @@ Checked every trading day. Tick items as done (`[x]`), add new ones with a date.
 
 ## Dated
 
+### Tue 22 Dec 2026 — SENSEX eve-close strangle: live trial built, deployed 22 Dec night
+- Operator's call: real orders for this one book, held overnight (an exception to the same-day rule of 15 Nov). Built: `live_eve_strangle.py`, hooks in `paper_expiry_sell.py`, dashboard switch "SENSEX eve strangle" beside the LLM buyer's, `/api/sensex_eve/live`, ledger `live_sensex_eve.jsonl`. Sells the paper trade's ±0.5% strikes NRML at 15:25 after a Kite basket-margin check (needs 10% spare), +50% per-leg stop (held 10 s), buys back the rest at 15:14 on expiry day. On expiry morning it compares Kite's NRML positions with its ledger and freezes (no orders, manual) on any difference.
+- [ ] **Before the first live entry:** (1) lots: `ATLAS_LITE_SENSEX_EVE_LIVE_LOTS=5` on the server (operator confirmed 5 lots on 22 Dec; code default 1); (2) funds in Kite for that many lots (≈₹2L+ a lot for a naked SENSEX strangle; the code skips the entry if margin + 10% is not there); (3) `ATLAS_LITE_SENSEX_EVE_LIVE_ALLOWED=1` in the server `.env` (re-check after deploy: other editors); (4) deploy after 15:30 on the operator's go; (5) tick the switch on the eve day before 15:25 (good for that day only).
+- [ ] **Each live trade:** dashboard SENSEX eve card shows LIVE phase, shorts, stop levels; on expiry morning look for "FROZEN" or "MANUAL NEEDED". If frozen, close in Kite by hand.
+
+### Sat 5 Dec 2026 — S&P 500 option-buying research + paper books (separate folder `../greekly` (renamed from sp500_options))
+- Real-money US options are **not allowed** for a resident Indian (RBI OI Directions 2022: no OPI in derivatives; LRS: no margin). Paper only. Details: `../greekly/doc/BROKERS_AND_RULES_INDIA.md`.
+- Real SPX prices (CBOE BXM/PUT/BXMW/WPUT 2006–26): ATM calls = half-index drift, puts −25% of premium, straddles ≈ fair; 1 of 16 filters (weekly straddle when IV < RV20) is a weak paper candidate (t 1.0 / 1.8 at 3% cost).
+- [ ] Paper books on SPY (launchd on this Mac, every 10 min, US hours 20:00–02:30 IST): `WS_IVRV`, `WS_ALL`, `ZD` (0DTE). First 0DTE entry Mon 7 Dec 20:30 IST, first weekly Fri 11 Dec ~02:15 IST Sat. Monthly check: `cd ../greekly && .venv/bin/python paper/alpaca_trader.py --report`. Decide on `WS_IVRV` ~Jun 2027.
+
 ### Fri 4 Dec 2026 — review (NIFTY 25,678 open, 25,457 low ~10:05, 25,802 high 10:48, then 25,680–25,790 range, 25,699 close)
 - [x] **Books today (paper):** model vote aggressive copy +₹12,822 (4 trades; one CE 10:06–10:39 +₹10,584), model vote +₹2,686 (1, trail), Supertrend 1m −₹3,099 (9; 3 won), LLM V3 −₹5,300 (4 CE buys, all lost: 3 invalidated, 1 time-out), Darvas no setup. Total +₹7,109.
 - [x] **Is model vote luck? (operator's question):** so far yes. Main 6 trades +₹17,201, t 1.65, +₹1,150 without its best 2; aggressive copy 8 trades +₹10,266, t 0.81, −₹318 without its best one. Matches the offline coin-flip models and the stress replay (wins only on ≥250-pt days). Judge at ~30 trades (12 Jan review): still positive without the best 2–3 and through a quiet week.

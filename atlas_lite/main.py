@@ -584,6 +584,40 @@ async def api_straddle_live_set(
     return {"ok": True, "live": live}
 
 
+def _sensex_eve_live_flag():
+    from atlas_lite.day_live_flag import DayLiveFlag
+    from atlas_lite.paper_expiry_sell import LIVE_ENV, LIVE_FLAG_NAME
+
+    return DayLiveFlag(DATA_DIR / LIVE_FLAG_NAME, LIVE_ENV)
+
+
+@app.get("/api/sensex_eve/live")
+async def api_sensex_eve_live_get() -> dict[str, Any]:
+    """SENSEX eve-close strangle live switch: allowed on this host, enabled for today, and the live lots."""
+    from atlas_lite.paper_expiry_sell import live_lots
+
+    snap = await asyncio.to_thread(lambda: _sensex_eve_live_flag().snapshot())
+    return {"ok": True, "live": {**snap, "lots": live_lots()}}
+
+
+@app.post("/api/sensex_eve/live")
+async def api_sensex_eve_live_set(
+    request: Request,
+    enabled: bool = Query(..., description="true = real Kite orders for today's SENSEX eve-close strangle"),
+) -> dict[str, Any]:
+    """Toggle live orders for today's SENSEX eve strangle entry (15:25). Sign-in required to enable; disable always
+    allowed. Unticking does NOT close a trade already sold: it runs to its stops / the expiry-day 15:14 close."""
+    from atlas_lite.paper_expiry_sell import live_lots
+
+    if enabled:
+        _ui_session_required(request)
+    try:
+        live = await asyncio.to_thread(lambda: _sensex_eve_live_flag().set_enabled(enabled, source="ui"))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"ok": True, "live": {**live, "lots": live_lots()}}
+
+
 def _llm_buyer_live_flag():
     from atlas_lite.day_live_flag import DayLiveFlag
     from atlas_lite.llm_buyer import LIVE_ENV, LIVE_FLAG_NAME

@@ -2588,6 +2588,11 @@
             <span class="switch-track" aria-hidden="true"></span>
             <span class="live-switch-text"><strong>LLM buyer</strong><span id="llmBuyerLiveLabel">Live LLM buyer (today only)</span></span>
           </label>
+          <label class="live-switch" for="sensexEveLiveToggle" title="Real Kite orders for the SENSEX eve-close strangle: sells the ±0.5% strangle (NRML) at 15:25 the session before expiry, held overnight, +50% per-leg stops, closed 15:14 on expiry day — requires sign-in; good for today only">
+            <input type="checkbox" class="switch-input" id="sensexEveLiveToggle" />
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="live-switch-text"><strong>SENSEX eve strangle</strong><span id="sensexEveLiveLabel">Live SENSEX eve (today only)</span></span>
+          </label>
         </div>
       </details>
 
@@ -7511,6 +7516,79 @@
       }
     });
 
+    function renderSensexEveLive(live) {
+      const toggle = document.getElementById("sensexEveLiveToggle");
+      const label = document.getElementById("sensexEveLiveLabel");
+      if (!toggle || !label) return;
+      const allowed = !!(live && live.allowed);
+      const on = !!(live && live.enabled);
+      const lots = (live && live.lots) || 1;
+      if (toggle !== document.activeElement) toggle.checked = on;
+      toggle.disabled = !allowed && !on;
+      const stale = !!(live && live.stale);
+      label.textContent = !allowed
+        ? "Live SENSEX eve · locked on this host (ATLAS_LITE_SENSEX_EVE_LIVE_ALLOWED=0)"
+        : on ? `ON for today: real orders · sells ${lots} lot${lots > 1 ? "s" : ""} NRML at 15:25 if tomorrow is expiry`
+          : stale ? `Live SENSEX eve · was ticked on ${live.day || "an earlier day"} — not active today, tick again to trade live`
+            : `Live SENSEX eve (today only · ${lots} lot${lots > 1 ? "s" : ""})`;
+    }
+
+    function loadSensexEveLive() {
+      fetch("/api/sensex_eve/live")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => renderSensexEveLive(d && d.live))
+        .catch(() => {});
+    }
+
+    document.getElementById("sensexEveLiveToggle")?.addEventListener("change", async (ev) => {
+      const box = ev.target;
+      const want = !!box.checked;
+      if (want && !window.confirm(
+        "Turn ON live orders for the SENSEX eve-close strangle?\n\nIf tomorrow is SENSEX expiry, at 15:25 today the code sells the " +
+        "±0.5% call and put (the lots shown on the switch) with real money, NRML, after a Kite margin check (needs 10% headroom). " +
+        "The trade is held OVERNIGHT: each leg is bought back if it rises 50% above its sale price, and whatever is left is " +
+        "bought back at 15:14 on expiry day. A gap open can lose more than the stop. Good for today's entry only." +
+        "\n\nUnticking later does NOT close a trade already sold: close it in Kite by hand if you need to.",
+      )) {
+        box.checked = false;
+        return;
+      }
+      try {
+        const resp = await fetch(`/api/sensex_eve/live?enabled=${want ? "true" : "false"}`, {
+          method: "POST", credentials: "same-origin",
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.status === 401) throw new Error("Not signed in — required for Live SENSEX eve");
+        if (!resp.ok || data.ok === false) throw new Error(data.detail || `HTTP ${resp.status}`);
+        renderSensexEveLive(data.live);
+      } catch (err) {
+        box.checked = !want;
+        const label = document.getElementById("sensexEveLiveLabel");
+        if (label) label.textContent = `Live SENSEX eve toggle failed: ${err.message || err}`;
+      }
+    });
+
+    function expiryLiveText(lv) {
+      if (!lv) return "";
+      const t = lv.trade;
+      if (t) {
+        const legs = ["ce", "pe"].map((k) => {
+          const l = (t.legs || {})[k] || {};
+          return `${k.toUpperCase()} short ${l.short ?? 0} @ ${l.sale_avg ?? "—"} (stop ${l.stop_level ?? "—"}, ltp ${l.ltp ?? "—"}${l.covering ? ", BUYING BACK" : ""})`;
+        }).join("; ");
+        const warn = (t.frozen ? " · FROZEN — check Kite" : "") + (t.manual_needed ? ` · MANUAL NEEDED: ${t.manual_needed}` : "") +
+          ((t.alarms || []).length ? ` · alarms: ${t.alarms.join(", ")}` : "") + (t.book_error ? ` · order book error: ${t.book_error}` : "");
+        return ` · LIVE ${t.phase} (sold ${t.day}, exp ${t.expiry}) · ${legs}${warn}`;
+      }
+      const last = lv.last;
+      if (last && last.event === "live_close") {
+        return ` · last live: ${last.reason} ${last.pnl >= 0 ? "+" : ""}₹${last.pnl}${last.estimated ? " (estimated)" : ""} (exp ${last.expiry})`;
+      }
+      if (last && last.event === "live_skip") return ` · last live: skipped ${last.day} (${last.why})`;
+      const f = lv.flag || {};
+      return f.enabled ? ` · live ON today (${lv.lots} lot${lv.lots > 1 ? "s" : ""})` : "";
+    }
+
     function renderExpirySell(elId, eb) {
       const line = document.getElementById(elId);
       if (!line) return;
@@ -7534,11 +7612,11 @@
           return;
         }
         const gate = eb.min_vix ? ` if VIX ≥ ${eb.min_vix}` : "";
-        line.textContent = `${name} · FLAT · enters ${when}${gate}` + (eb.last_reject ? ` · ${eb.last_reject}` : "") + dry;
+        line.textContent = `${name} · FLAT · enters ${when}${gate}` + (eb.last_reject ? ` · ${eb.last_reject}` : "") + dry + expiryLiveText(eb.live);
         return;
       }
       line.textContent =
-        `${name} · exp ${pos.expiry} · qty ${pos.qty} (VIX ${pos.vix ?? "—"}) · ${pos.legs.join(", ")} · open PnL ${pos.open_pnl ?? "—"}` + dry;
+        `${name} · exp ${pos.expiry} · qty ${pos.qty} (VIX ${pos.vix ?? "—"}) · ${pos.legs.join(", ")} · open PnL ${pos.open_pnl ?? "—"}` + dry + expiryLiveText(eb.live);
     }
 
 
@@ -7668,6 +7746,7 @@
         renderLlmV2(paper.llm_buy_v2 || {});
         loadLlmBuyerPaper();
         loadLlmBuyerLive();
+        loadSensexEveLive();
         renderExpirySell("expiryEveStrangleLine", paper.expiry_eve_strangle || {});
         renderExpirySell("expiryEveStrangle1pctLine", paper.expiry_eve_strangle_1pct || {});
         renderExpirySell("expiryDayStraddleLine", paper.expiry_day_straddle || {});

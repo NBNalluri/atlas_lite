@@ -93,6 +93,11 @@ from atlas_lite.paper_weekly_sell import (
 )
 from atlas_lite.paper_expiry_sell import (
     BOOKS as EXPIRY_SELL_BOOKS,
+    LIVE_BOOK as SENSEX_EVE_LIVE_BOOK,
+    LIVE_ENV as SENSEX_EVE_LIVE_ENV,
+    LIVE_FLAG_NAME as SENSEX_EVE_LIVE_FLAG,
+    LIVE_LEDGER_NAME as SENSEX_EVE_LIVE_LEDGER,
+    live_lots as sensex_eve_live_lots,
     PaperDailySell,
     PaperExpirySell,
     paper_expiry_sell_enabled,
@@ -729,6 +734,7 @@ class FeedEngine:
     _paper_long_str_tp20: PaperLongStraddle | None = field(default=None, repr=False)
     _paper_long_str_variants: dict[str, PaperLongStraddle] = field(default_factory=dict, repr=False)
     _straddle_live: Any = field(default=None, repr=False)
+    _sensex_eve_live: Any = field(default=None, repr=False)  # DayLiveFlag for the SENSEX eve strangle's real orders
     _llm_buyer: LlmBuyer | None = field(default=None, repr=False)
     _llm_buyer_live: Any = field(default=None, repr=False)
     _paper_g2t10: PaperG2T10 | None = field(default=None, repr=False)
@@ -1151,7 +1157,16 @@ class FeedEngine:
                         **common, target_premium=cfg.get("target_premium"), day_stop_rs=cfg.get("day_stop_rs"))
                 else:
                     self._paper_expiry[name] = PaperExpirySell(**common)
-            self._log.info("expiry-week selling paper books: %s (no live orders)", ", ".join(self._paper_expiry))
+            self._log.info("expiry-week selling paper books: %s", ", ".join(self._paper_expiry))
+            eve = self._paper_expiry.get(SENSEX_EVE_LIVE_BOOK)
+            if eve is not None:  # real orders only on a day the dashboard box is ticked and the host allows it
+                from atlas_lite.day_live_flag import DayLiveFlag
+                self._sensex_eve_live = DayLiveFlag(self.data_dir / SENSEX_EVE_LIVE_FLAG, SENSEX_EVE_LIVE_ENV)
+                eve.attach_live(order_client=KiteOrderClient(self.credentials_path), live_flag=self._sensex_eve_live,
+                                live_path=self.data_dir / SENSEX_EVE_LIVE_LEDGER, margin_fn=self._kite_basket_margin)
+                self._log.info("%s live orders: host %s, %d lot(s)%s", SENSEX_EVE_LIVE_BOOK,
+                               "ALLOWED" if self._sensex_eve_live.allowed() else "locked", sensex_eve_live_lots(),
+                               " (live trade restored)" if eve.live is not None else "")
         if self._paper_expiry and expiry_dry_run_enabled():
             # Same-day expiry books: the Kite orders a live book would send are built and logged, never sent.
             self._expiry_dry_run = ExpiryDryRun(self.data_dir / EXPIRY_DRY_RUN_LEDGER, margin_fn=self._kite_basket_margin)
@@ -3861,10 +3876,18 @@ class FeedEngine:
                         if ebook.position is None:  # lot follows the exchange's contract for a new trade
                             ebook.lot_size = self._index_option_lot(index)
                         allow = self._agent_gates.entries_allowed(name, now) if self._agent_gates else True
-                        ebook.on_frame(now=now, book=self.book, expiry=e_exp, strikes=e_strikes, option_symbol=e_sym,
-                                       atm=e_atm, vix=vix, allow_entry=allow)
+                        if ebook.order_client is not None:  # live-capable: Kite calls must not block the engine
+                            await asyncio.to_thread(ebook.on_frame, now=now, book=self.book, expiry=e_exp,
+                                                    strikes=e_strikes, option_symbol=e_sym, atm=e_atm, vix=vix,
+                                                    allow_entry=allow)
+                        else:
+                            ebook.on_frame(now=now, book=self.book, expiry=e_exp, strikes=e_strikes,
+                                           option_symbol=e_sym, atm=e_atm, vix=vix, allow_entry=allow)
                     except Exception as exc:  # noqa: BLE001
                         self._log.warning("%s paper book failed: %s", name, exc)
+                if self._sensex_eve_live is not None and now.strftime("%H:%M") >= "15:30":
+                    if self._sensex_eve_live.turn_off_if_on(source="day_end"):  # a started trade runs on regardless
+                        self._log.info("%s live auto-off at session end", SENSEX_EVE_LIVE_BOOK)
                 await asyncio.sleep(interval)
             except asyncio.CancelledError:
                 raise

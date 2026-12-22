@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 
 from atlas_lite.agent_gates import _is_nse_trading_day
 from atlas_lite.kite_charges import kite_nfo_charges
+from atlas_lite.live_eve_strangle import LiveShortStrangle
 from atlas_lite.log_util import get_logger
 from atlas_lite.metrics import quote_ask, quote_bid, quote_ltp
 from atlas_lite.minute_bars import hm_ge, hm_lt
@@ -46,6 +47,23 @@ MARKET_OPEN, MARKET_CLOSE = (9, 15), (15, 30)  # stops are checked only while th
 SLIP_PTS = 1.0
 DEFAULT_LOT_SIZE = 65
 SIZE_UP_VIX: float | None = None  # 1 lot always; 17.0 doubled lots at VIX >= 17 until 8 Nov 2026
+# Live orders (operator's call 22 Dec 2026): only the SENSEX eve-close strangle, on a day its dashboard box is ticked and
+# the host allows it. Overnight NRML on BSE (an exception to the same-day rule for this book); live_eve_strangle.py.
+LIVE_BOOK = "sensex_eve_close_strangle"
+LIVE_ENV = "ATLAS_LITE_SENSEX_EVE_LIVE_ALLOWED"
+LIVE_LOTS_ENV = "ATLAS_LITE_SENSEX_EVE_LIVE_LOTS"
+LIVE_FLAG_NAME = "sensex_eve_live.json"
+LIVE_LEDGER_NAME = "live_sensex_eve.jsonl"
+LIVE_MARGIN_HEADROOM = 1.10  # funds must cover Kite's basket margin for the two sells + 10%
+
+
+def live_lots() -> int:
+    """Lots for the live trade (paper stays 1 lot). Default 1; set on the host, never above 10."""
+    try:
+        n = int(os.environ.get(LIVE_LOTS_ENV, "1").strip())
+    except ValueError:
+        return 1
+    return max(1, min(10, n))
 
 BOOKS: dict[str, dict[str, Any]] = {
     # Retired 21 Nov 2026 (operator's call): superseded by the ±1% book below (the 14 Nov head-to-head found the 5% wings
@@ -182,11 +200,136 @@ class PaperExpirySell:
     last_reject: str | None = None
     last_event: dict[str, Any] | None = None
     on_event: Callable[[dict[str, Any]], None] | None = field(default=None, repr=False)  # e.g. the dry-run order log
+    # Live (LIVE_BOOK only; set by the engine through attach_live()): real orders on a day live_flag is on.
+    order_client: Any = field(default=None, repr=False)
+    live_flag: Any = field(default=None, repr=False)  # DayLiveFlag
+    margin_fn: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = field(default=None, repr=False)
+    live_path: Path | None = None
+    live: LiveShortStrangle | None = field(default=None, repr=False)
+    live_entered_for: str = ""  # expiry a live trade was started (or skipped) for
+    live_last: dict[str, Any] | None = None  # last live_close / live_skip line, for the dashboard
     _log: Any = field(default_factory=lambda: get_logger("atlas_lite.paper_expiry_sell"), repr=False)
 
     def __post_init__(self) -> None:
         self.path = Path(self.path)
         self._restore()
+
+    # ---- live (real orders) ----
+
+    def attach_live(self, *, order_client: Any, live_flag: Any, live_path: Path,
+                    margin_fn: Callable[[list[dict[str, Any]]], dict[str, Any]] | None) -> None:
+        self.order_client, self.live_flag, self.margin_fn = order_client, live_flag, margin_fn
+        self.live_path = Path(live_path)
+        self._restore_live()
+
+    def _live_append(self, event: dict[str, Any]) -> dict[str, Any] | None:
+        if self.live_path is None:
+            return None
+        event.setdefault("strategy", self.strategy)
+        event.setdefault("ts", datetime.now(IST).isoformat())
+        event["live_orders"] = True
+        try:
+            self.live_path.parent.mkdir(parents=True, exist_ok=True)
+            with self.live_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(event, separators=(",", ":")) + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        except OSError as exc:
+            self._log.warning("%s live ledger write failed: %s", self.strategy, exc)
+            return None
+        return event
+
+    def _restore_live(self) -> None:
+        if self.live_path is None or not self.live_path.is_file():
+            return
+        try:
+            lines = self.live_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        start: dict[str, Any] | None = None
+        events: list[dict[str, Any]] = []
+        for line in lines:
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            kind = ev.get("event")
+            if kind == "live_start":
+                start, events = ev, []
+                self.live_entered_for = str(ev.get("expiry") or "")
+            elif kind == "live_skip":
+                self.live_entered_for = str(ev.get("expiry") or "")
+                self.live_last = ev
+            elif kind == "live_close":
+                start, events = None, []
+                self.live_last = ev
+            elif start is not None:
+                events.append(ev)
+        if start is not None:
+            self.live = LiveShortStrangle.restore(start, events, self._live_append)
+
+    def live_wanted(self) -> bool:
+        return bool(self.order_client is not None and self.live_flag is not None and self.live_flag.is_enabled())
+
+    def _live_skip(self, now: datetime, expiry: str, why: str) -> None:
+        self.live_entered_for = expiry
+        self.live_last = self._live_append({"event": "live_skip", "ts": now.isoformat(), "day": now.strftime("%Y-%m-%d"),
+                                            "expiry": expiry, "why": why})
+        self._log.warning("LIVE %s skipped: %s", self.strategy, why)
+
+    def _open_live(self, now: datetime, pos: "ExpiryPosition") -> None:
+        """Start the live trade on the paper trade's strikes: margin check, durable start line, then both sells."""
+        shorts = {leg.opt: leg.symbol for leg in pos.legs if leg.sign < 0}
+        if set(shorts) != {"CE", "PE"} or any(leg.sign > 0 for leg in pos.legs):
+            return self._live_skip(now, pos.expiry, "not_a_plain_strangle")
+        qty = live_lots() * int(self.lot_size)
+        orders = []
+        for sym in (shorts["CE"], shorts["PE"]):
+            exch, ts = sym.split(":", 1) if ":" in sym else ("BFO", sym)
+            orders.append({"exchange": exch, "tradingsymbol": ts, "transaction_type": "SELL", "variety": "regular",
+                           "product": "NRML", "order_type": "MARKET", "quantity": qty, "price": 0})
+        if self.margin_fn is None:
+            return self._live_skip(now, pos.expiry, "no_margin_check")
+        try:
+            m = self.margin_fn(orders)
+            need, avail = float(m["required"]), float(m["available"])
+        except Exception as exc:  # noqa: BLE001 - no margin reading, no order
+            return self._live_skip(now, pos.expiry, f"margin_unavailable:{exc}")
+        if need <= 0 or avail < need * LIVE_MARGIN_HEADROOM:
+            return self._live_skip(now, pos.expiry,
+                                   f"insufficient_margin:avail={avail:.0f}:need={need:.0f}x{LIVE_MARGIN_HEADROOM}")
+        self.live_entered_for = pos.expiry
+        start = self._live_append({"event": "live_start", "ts": now.isoformat(), "day": pos.day, "expiry": pos.expiry,
+                                   "ce_symbol": shorts["CE"], "pe_symbol": shorts["PE"], "qty": qty, "lots": live_lots(),
+                                   "stop": self.stop, "margin_required": need, "funds_available": avail})
+        if start is None:  # no durable record: no real orders
+            self.last_reject = "live_ledger_write_failed"
+            return None
+        self.live = LiveShortStrangle(day=pos.day, expiry=pos.expiry, ce_symbol=shorts["CE"], pe_symbol=shorts["PE"],
+                                      qty=qty, log=self._live_append, stop=self.stop)
+        for leg in ("ce", "pe"):
+            if not self.live.place(self.order_client, leg, "SELL", qty, pos.day):
+                self.last_reject = "live_ledger_write_failed"  # whatever was sent is handled by the live layer
+                break
+        self._log.warning("LIVE %s started: sell %s / %s x%d (NRML)", self.strategy, shorts["CE"], shorts["PE"], qty)
+        return None
+
+    def _live_step(self, now: datetime, book: QuoteSource) -> None:
+        ls = self.live
+        if ls is None or self.order_client is None:
+            return
+        today = now.date()
+        ltps = {"ce": quote_ltp(book.get(ls.ce_symbol)), "pe": quote_ltp(book.get(ls.pe_symbol))}
+        result = ls.step(self.order_client, ltps=ltps, hm=now.strftime("%H:%M"), today=today.isoformat(),
+                         trading_day=_is_nse_trading_day(today), exit_at=f"{self.exit_at[0]:02d}:{self.exit_at[1]:02d}")
+        if result is None:
+            return
+        ev = self._live_append({"event": "live_close", "ts": now.isoformat(), "day": today.isoformat(),
+                                "expiry": ls.expiry, "opened": ls.day, "qty": ls.qty, **result})
+        if ev is None:
+            return  # the finished trade stays in memory (phase done, sends nothing); the close is retried next frame
+        self.live_last = ev
+        self.live = None
 
     def _append(self, event: dict[str, Any]) -> dict[str, Any] | None:
         event.setdefault("strategy", self.strategy)
@@ -397,7 +540,18 @@ class PaperExpirySell:
                  option_symbol: Callable[[int, str], str] | None, atm: int | None, vix: float | None,
                  allow_entry: bool = True) -> dict[str, Any] | None:
         today = now.date()
+        if self.live is not None:
+            try:
+                self._live_step(now, book)
+            except Exception as exc:  # noqa: BLE001 - the paper book carries on; the next frame retries
+                self._log.warning("%s live step failed: %s", self.strategy, exc)
         pos = self.position
+        if (pos is not None and self.live is None and pos.day == today.isoformat() and self.live_entered_for != pos.expiry
+                and hm_lt(now, self.entry_closed) and self.live_wanted()):
+            try:  # the switch was ticked after the paper entry, still inside the entry window
+                self._open_live(now, pos)
+            except Exception as exc:  # noqa: BLE001
+                self._log.warning("%s live open failed: %s", self.strategy, exc)
         if pos is not None:
             for leg in pos.legs:
                 ltp = quote_ltp(book.get(leg.symbol))
@@ -442,7 +596,14 @@ class PaperExpirySell:
             self._append({"event": "skip", "ts": now.isoformat(), "day": now.strftime("%Y-%m-%d"),
                           "expiry": expiry.isoformat(), "vix": vix, "reason": "event_night"})
             return None
-        return self._try_open(now, book, expiry, strikes, option_symbol, atm, vix)
+        ev = self._try_open(now, book, expiry, strikes, option_symbol, atm, vix)
+        if (ev is not None and self.position is not None and self.live is None and self.live_wanted()
+                and self.live_entered_for != self.position.expiry):
+            try:
+                self._open_live(now, self.position)
+            except Exception as exc:  # noqa: BLE001
+                self._log.warning("%s live open failed: %s", self.strategy, exc)
+        return ev
 
     def snapshot(self, book: QuoteSource | None = None) -> dict[str, Any]:
         pos = self.position
@@ -453,6 +614,10 @@ class PaperExpirySell:
             "entry_at": f"{self.entry_at[0]:02d}:{self.entry_at[1]:02d}", "exit_at": f"{self.exit_at[0]:02d}:{self.exit_at[1]:02d}",
             "last_reject": self.last_reject, "position": None, "retired": self.retired,
         }
+        if self.live_flag is not None:
+            live = self.live  # the frame runs in a worker thread: read it once
+            body["live"] = {"flag": self.live_flag.snapshot(), "lots": live_lots(),
+                            "trade": live.snapshot() if live is not None else None, "last": self.live_last}
         if pos is not None:
             open_pts = 0.0
             known = True
