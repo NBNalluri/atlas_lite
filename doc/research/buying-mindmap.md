@@ -2,7 +2,7 @@
 
 Working map for the search for a buying edge. Each branch: what drives it, what was tested (with the result), what is
 still open. Update it as studies finish. Protocol for every new study: rules frozen before running, real 1-minute option
-prices (HF, Aug 2023 – Jul 2026), search Aug 2023 – Dec 2024, test Jan 2025 – Jul 2026 once, Kite charges, 1 lot.
+prices (HF, Aug 2023 – Jul 2026), search Aug 2023 – Dec 2024, test Jan 2025 – Jul 2026 once, broker charges, 1 lot.
 
 ## The equation
 
@@ -82,7 +82,7 @@ trend strength, trailing P&L of a simple buying rule) say when buying works? Mus
 6. Regime timing (scratchpad/buy_regime.py): previous-20-day trend size, efficiency, own P&L momentum — none separates the
    good years in advance (own-momentum filter worse). FAIL.
 7. FII / Pro / Client positioning → next day: ALREADY TESTED 23 Nov (inst_flow.py, 1,861 days, REJECTED) — skipped.
-8. **Turn-of-month (scratchpad/buy_turn_of_month.py; NIFTY daily 1995-2026 from Kite) — LEAD, the first of the deep-dive.**
+8. **Turn-of-month (scratchpad/buy_turn_of_month.py; NIFTY daily 1995-2026 from the broker) — LEAD, the first of the deep-dive.**
    Long from the close two days before a month's last trading day (L-2) to the close of the 3rd trading day of the next
    month (5 days; grid of 9 windows frozen first):
 
@@ -138,7 +138,7 @@ forecast: stop widths / skip days for the long-hold selling books (not a buying 
 12b / 12c (scratchpad/oi_flow_v2.py) — **DATA LIMIT FOUND:** the HF dataset's open interest is complete only to Dec 2024
 (every month 100% of days usable); Jan 2025 – Apr 2026 has 2 usable days in 16 months, May – Jul 2026 a few. So every OI
 "TEST" figure above (study 12's 215 signals, 12b's 150) comes from a handful of days — **OI logic has NO valid
-out-of-sample test in this data.** Kite gives minute OI only for live contracts; our recorder keeps OI for the ATM
+out-of-sample test in this data.** The broker gives minute OI only for live contracts; our recorder keeps OI for the ATM
 strike only (feed ce_oi / pe_oi, chain PCR), not per strike.
 - 12b S2 re-scaled by trailing-20-day percentiles: 2023-24 60 min +4.6 pts (t 4.2, hit 56%), 30 min +2.1 (t 2.9) —
   consistent with study 12; 2025-26 untestable.
@@ -180,7 +180,7 @@ mcf-long-short/ibkr-options-volatility-trading, RajeshSivadasan/alice-blue-optio
 himanshisharmaa/Algo-Trading, ayushk2s/IndianOptionsStrategy (independently finds buying loses, short strangle the only
 sound idea, and a look-ahead "100% win" fake), zuxfoucault/optlab-py (VRP real, retail frictions remove it). Only two
 untested ideas, both from PyPatel:
-14. **Buy fear** (VIX spike → long NIFTY 5 / 10 / 20 days; India VIX daily 2009-2026 from Kite →
+14. **Buy fear** (VIX spike → long NIFTY 5 / 10 / 20 days; India VIX daily 2009-2026 from the broker →
     data/kite_history/vix_daily_long.json): no signal beats normal drift with t ≥ 2 in either period; VIX ≥ 22 is above
     normal in both (+0.65 / +0.82% over 5 days vs +0.33 / +0.26%) but t ≈ 1; worst trades −17% to −34% (2020). FAIL.
 15. **TRIN** (Arms index from the NSE cash bhavcopy, 2015-2026; |z| ≥ 1.5 vs 20 days; high TRIN → long next day):
@@ -264,7 +264,7 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
 
 23. **Hero Zero (Sanket Thakar seminar slide)** (15 Dec; research/scripts/hero_zero.py, log hero_zero.log). Expiry day
     only, ATM (~0.50 delta) CE and PE independently, buy on 10% "positive momentum" after 09:20, stop 20%, target 600%,
-    no re-entry, out 15:15; real 1-min options, 146 expiry days Aug 2023 - May 2026, Kite charges, 1 lot. The slide
+    no re-entry, out 15:15; real 1-min options, 146 expiry days Aug 2023 - May 2026, broker charges, 1 lot. The slide
     doesn't define momentum, so 3 readings: A +10% over the 09:20 close; B +10% off the low since 09:20; C same with the
     strike re-picked every minute.
     - Rules as stated (2023-24 / 2025-26): A +₹108 / +₹182 a trade, B +₹150 / +₹136, C +₹166 / +₹114; t 0.3–0.6;
@@ -302,13 +302,13 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
     can't we buy at any given price and exit if 2 points down or 5 points up"; research/scripts/tight_bracket.py). A
     candle's high and low are known only after it closes — buying 'at the low' is hindsight; a real buy gets the price
     of the moment. ATM CE and PE bought every 5 min 09:20-15:00 on 712 days (~97k entries), real option minutes, slip
-    0.25 / 0.5 pt a side, Kite charges; candles holding both levels scored both ways. −2/+5: target first 27–31% of the
+    0.25 / 0.5 pt a side, broker charges; candles holding both levels scored both ways. −2/+5: target first 27–31% of the
     time vs 29% needed just to break even before costs — exactly a random walk's odds (stop / (stop + target)). Net
     −₹85 to −₹137 a trade. Every other bracket (3/10, 5/15, 10/30, 5/5, 2/2, and NIFTY-point versions) −₹78 to −₹161,
     both periods. A bracket only reshapes win rate vs win size; it cannot create an edge, and ~1.5–2 pts of costs a
     round trip are as big as the 2-pt stop. FAIL.
 
-26. **'How HFT does it' on our own order-book tape** (18 Dec; research/scripts/hft_tape.py; 50 days of Kite 5-level
+26. **'How HFT does it' on our own order-book tape** (18 Dec; research/scripts/hft_tape.py; 50 days of broker 5-level
     depth, 5 Oct - 17 Dec 2026, NIFTY ATM CE / PE + future (future from Dec), 122k samples every 5 s; fills at the real
     bid / ask after 1 s, our real latency). (A) order-book imbalance on the option or the future: ≈ +0.03 pts at 5 s
     top vs bottom decile — almost nothing; (B) lead-lag (index / future moved, option not yet): REAL, top decile

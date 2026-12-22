@@ -1,7 +1,7 @@
 # Tested but not built — register
 
 Every test that did **not** become a paper book: why not, and what would make it worth looking at again. The code and
-the full result of each are listed in `doc/research/INDEX.md`; numbers here are per trade / per day, 1 lot, after Kite
+the full result of each are listed in `doc/research/INDEX.md`; numbers here are per trade / per day, 1 lot, after broker
 charges, search period → test period.
 
 Rule for building a book: it passed its pre-set bar on data it was not tuned on (or the operator chose to run it to
