@@ -47,7 +47,7 @@ def run_day(day, entry="09:20", trig=("be", 1.0), on="close", max_adj=99, reente
             return None if not legs else (net, legs)  # cannot open: stay flat for the rest of the day
         sc, sp = ce - HALF, pe - HALF
         credit = sc + sp
-        width = credit * trig[1] if trig[0] == "be" else trig[1]
+        width = credit * trig[1] if trig[0] == "be" else (K * trig[1] / 100 if trig[0] == "pct" else trig[1])
         lo_be, hi_be = K - width, K + width
         out_t = None
         if adjust:

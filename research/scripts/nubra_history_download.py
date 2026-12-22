@@ -10,6 +10,9 @@ Groups (--groups, comma list; default nifty_idx,nifty_fut,nifty_opt):
   nifty_opt   NIFTY nearest weekly expiry, strikes covering the day's range +- --strikes (CE and PE)
   sensex_idx  SENSEX index (BSE)
   sensex_opt  SENSEX nearest weekly expiry, same strike rule
+  nifty_mon   NIFTY month-end options (expire with the future), same strike rule
+  nifty_opt2 / sensex_opt2   the following weekly expiry (calendars)
+  banknifty / finnifty / midcpnifty / niftynxt50 / bankex / sensex50: _idx, _fut, _mon (monthly-only options)
   stocks      NSE and BSE quotes of the same stocks (--stocks, or data/arb_universe.json --universe large)
 Fields: close, l1bid, l1ask, cumulative_volume (+ cumulative_oi for F&O; --greeks adds iv_mid, delta).
 
@@ -47,9 +50,17 @@ import nubra_common as nc  # noqa: E402
 IST = ZoneInfo("Asia/Kolkata")
 OUT = nc.NUBRA_DIR / "history"
 GAP_S = 1.1
+INTERVAL = "1s"  # set by --interval; 1s history is kept ~7 calendar days, 1m about 4 months (checked 22 Dec 2026)
 SPEC = {  # asset, exchange, strike step, weekly expiry weekday (Mon=0), index name
     "nifty": ("NIFTY", "NSE", 50, 1, "NIFTY"),
     "sensex": ("SENSEX", "BSE", 100, 3, "SENSEX"),
+    # monthly-only index options (use the _mon group): NSE last Tuesday, BSE last Thursday
+    "banknifty": ("BANKNIFTY", "NSE", 100, 1, "BANKNIFTY"),
+    "finnifty": ("FINNIFTY", "NSE", 50, 1, "FINNIFTY"),
+    "midcpnifty": ("MIDCPNIFTY", "NSE", 25, 1, "MIDCPNIFTY"),
+    "niftynxt50": ("NIFTYNXT50", "NSE", 100, 1, "NIFTYNXT50"),
+    "bankex": ("BANKEX", "BSE", 100, 3, "BANKEX"),
+    "sensex50": ("SENSEX50", "BSE", 50, 3, "SENSEX50"),
 }
 
 
@@ -59,11 +70,12 @@ class Api:
         self.last = 0.0
         self.calls = 0
 
-    def series(self, exchange, typ, values, fields, day: date | None, interval="1s", start=None, end=None):
+    def series(self, exchange, typ, values, fields, day: date | None, interval=None, start=None, end=None):
         """One historical_data call -> {symbol: {field: (ts array, value array)}}."""
         wait = GAP_S - (time.time() - self.last)
         if wait > 0:
             time.sleep(wait)
+        interval = interval or INTERVAL
         if day is not None:  # NSE / BSE session 09:15-15:30 IST = 03:45-10:00 UTC
             start, end = f"{day}T03:44:00.000Z", f"{day}T10:01:00.000Z"
         req = {"exchange": exchange, "type": typ, "values": list(values), "fields": list(fields),
@@ -80,9 +92,9 @@ class Api:
                     time.sleep(5 * (attempt + 1))
                     continue
                 print(f"    request failed ({type(e).__name__}): {msg[:200]}")
-                return {}
+                return None  # failed: callers write nothing, so a later run retries
         else:
-            return {}
+            return None
         out = {}
         if resp is None or not resp.result:
             return out
@@ -127,7 +139,7 @@ def daily_ranges(api: Api, spec, days) -> dict:
     """{day: (low, high)} of the index in rupees from 1d candles (one call)."""
     asset, ex, step, wd, idx = spec
     s = api.series(ex, "INDEX", [idx], ["open", "high", "low", "close"], None, interval="1d",
-                   start=f"{days[0] - timedelta(days=3)}T00:00:00.000Z", end=f"{days[-1] + timedelta(days=1)}T23:59:00.000Z")
+                   start=f"{days[0] - timedelta(days=3)}T00:00:00.000Z", end=f"{days[-1] + timedelta(days=1)}T23:59:00.000Z") or {}
     out = {}
     d = s.get(idx) or next(iter(s.values()), {})
     if "high" in d and "low" in d:
@@ -146,6 +158,14 @@ class Expiries:
         self.api, self.spec, self.cache = api, spec, cache
         self.known = json.loads(cache.read_text()) if cache.exists() else {}
 
+    def live_expiries(self) -> set:
+        if not hasattr(self, "_live"):
+            asset, ex = self.spec[0], self.spec[1]
+            df = nc.refdata()
+            d = df[(df["asset"] == asset) & (df["exchange"] == ex) & (df["derivative_type"] == "OPT")]
+            self._live = {date(int(str(int(e))[:4]), int(str(int(e))[4:6]), int(str(int(e))[6:])) for e in d["expiry"].dropna().unique()}
+        return self._live
+
     def name(self, exp: date, k: int, opt: str) -> str:
         asset, ex, step, wd, _ = self.spec
         nominal_last = nc.last_weekday_of_month(exp.year, exp.month, wd)
@@ -161,8 +181,12 @@ class Expiries:
             exp = date.fromisoformat(v) if v else None
             return exp if exp is None or exp >= day else self.for_day(nominal + timedelta(days=1), atm)
         found = None
+        live = self.live_expiries()
         for cand in (nominal, nominal - timedelta(days=1), nominal - timedelta(days=2), nominal + timedelta(days=1)):
-            if cand < day or cand.weekday() >= 5:
+            if cand in live and cand >= day:  # not expired yet: today's contract list is the truth
+                return cand
+        for cand in (nominal, nominal - timedelta(days=1), nominal - timedelta(days=2), nominal + timedelta(days=1)):
+            if cand < day or cand.weekday() >= 5 or (live and cand >= min(live)):
                 continue
             sym = self.name(cand, atm, "CE")
             s = self.api.series(ex, "OPT", [sym], ["close"], None, interval="1d",
@@ -197,13 +221,15 @@ def run_group(api: Api, group: str, days: list[date], a) -> None:
             for ex, col in (("NSE", 0), ("BSE", 1)):
                 names = [p[col]["stock_name"] for p in pairs.values()]
                 for i in range(0, len(names), 5):
-                    path = OUT / group / str(day) / f"{ex}_{i // 5:03d}.npz"
+                    path = OUT / group / str(day) / f"{ex}_{a.universe or 'list'}_{i // 5:03d}.npz"
                     if path.exists() or path.with_suffix(".empty").exists():
                         continue
                     if a.dry_run:
                         print(f"  {day} {ex} {names[i:i + 5]}")
                         continue
                     data = api.series(ex, "STOCK", names[i:i + 5], ["close", "l1bid", "l1ask", "cumulative_volume"], day)
+                    if data is None:
+                        continue
                     save(path, data) if data else (path.parent.mkdir(parents=True, exist_ok=True), path.with_suffix(".empty").touch())
         return
 
@@ -220,6 +246,8 @@ def run_group(api: Api, group: str, days: list[date], a) -> None:
                 print(f"  {day} {ex} INDEX {idx}")
                 continue
             data = api.series(ex, "INDEX", [idx], ["close", "value"], day)
+            if data is None:
+                continue
             save(path, data) if data else (ddir.mkdir(parents=True, exist_ok=True), path.with_suffix(".empty").touch())
         elif kind == "fut":
             path = ddir / "future.npz"
@@ -230,43 +258,71 @@ def run_group(api: Api, group: str, days: list[date], a) -> None:
                 print(f"  {day} {ex} FUT {sym}")
                 continue
             data = api.series(ex, "FUT", [sym], fo_fields, day)
+            if data is None:
+                continue
             save(path, data) if data else (ddir.mkdir(parents=True, exist_ok=True), path.with_suffix(".empty").touch())
-    if kind != "opt":
+    if kind not in ("opt", "opt2", "mon"):
         return
 
     ranges = daily_ranges(api, spec, days)
-    exps = Expiries(api, spec, OUT / group / "expiries.json")
+    exps = Expiries(api, spec, OUT / f"{group.split('_')[0]}_expiries.json")
     for day in days:
         ddir = OUT / group / str(day)
         if (ddir / "done").exists() or (ddir / "index.empty").exists():
             continue
-        if day not in ranges:
-            print(f"  {day}: no daily candle (holiday?)")
-            continue
+        if day not in ranges:  # no 1d candle (e.g. today): take the range from the 1s index series
+            f = OUT / f"{group.split('_')[0]}_idx" / str(day) / "index.npz"
+            if f.exists():
+                z = np.load(f)
+                vals = [z[k] for k in z.files if k.endswith("|v")]
+            else:
+                s = api.series(ex, "INDEX", [idx], ["close"], day) or {}
+                vals = [v for d in s.values() for (_, v) in d.values()]
+            vals = [v[v > 0] for v in vals if len(v)]
+            if not vals or not len(vals[0]):
+                print(f"  {day}: no index data (holiday?)")
+                continue
+            ranges[day] = (float(vals[0].min()) / 100.0, float(vals[0].max()) / 100.0)
         lo, hi = ranges[day]
         k_lo = int(lo // step) * step - a.strikes * step
         k_hi = int(-(-hi // step)) * step + a.strikes * step
         atm = int(round((lo + hi) / 2 / step) * step)
-        exp = exps.for_day(day, atm)
+        if kind == "mon":  # month-end contract (same expiry as the future): conversion / reversal tests
+            last = nc.last_weekday_of_month(day.year, day.month, wd)
+            if day > last:
+                y, mo = (day.year + 1, 1) if day.month == 12 else (day.year, day.month + 1)
+                last = nc.last_weekday_of_month(y, mo, wd)
+            exp = last  # nominal date; the month-end name carries only the month
+        else:
+            exp = exps.for_day(day, atm)
+            if kind == "opt2" and exp is not None:  # the following weekly expiry (calendar spreads)
+                exp = exps.for_day(exp + timedelta(days=1), atm)
         if exp is None:
             print(f"  {day}: no expiry found near {day} (name format? run --check)")
             continue
-        syms = [exps.name(exp, k, o) for k in range(k_lo, k_hi + step, step) for o in ("CE", "PE")]
+        mk = (lambda k, o: nc.monthly_name(asset, exp, k, o)) if kind == "mon" else (lambda k, o: exps.name(exp, k, o))
+        syms = [mk(k, o) for k in range(k_lo, k_hi + step, step) for o in ("CE", "PE")]
         plan = {"day": str(day), "expiry": str(exp), "low": lo, "high": hi, "symbols": syms}
         if a.dry_run:
             print(f"  {day} exp {exp} strikes {k_lo}-{k_hi}: {len(syms)} symbols, {-(-len(syms) // 5)} requests")
             continue
         ddir.mkdir(parents=True, exist_ok=True)
         (ddir / "plan.json").write_text(json.dumps(plan, indent=1))
+        failed = False
         for i in range(0, len(syms), 5):
             path = ddir / f"opt_{i // 5:03d}.npz"
             if path.exists():
                 continue
             data = api.series(ex, "OPT", syms[i:i + 5], fo_fields, day)
-            missing = [s for s in syms[i:i + 5] if s not in data]
+            if data is None:
+                failed = True
+                continue
+            missing = [x for x in syms[i:i + 5] if x not in data]
             if missing:
                 print(f"    {day} no data: {missing}")
             save(path, data)
+        if failed:
+            continue
         (ddir / "done").touch()
         print(f"  {day} exp {exp}: {len(syms)} options saved ({api.calls} calls so far)", flush=True)
 
@@ -280,11 +336,16 @@ def main():
     ap.add_argument("--stocks", default="", help="comma list of NSE symbols for the stocks group")
     ap.add_argument("--universe", default="", choices=["", "small", "mid", "large"],
                     help="take the stocks group from data/arb_universe.json")
+    ap.add_argument("--interval", default="1s", choices=["1s", "1m"],
+                    help="1s (last ~7 days only) -> data/nubra/history; 1m (about 4 months) -> data/nubra/history_1m")
     ap.add_argument("--greeks", action="store_true", help="also iv_mid and delta for F&O")
     ap.add_argument("--dry-run", action="store_true", help="print the plan; no 1s downloads")
     ap.add_argument("--check", action="store_true", help="compare our contract names with live refdata, exit")
     a = ap.parse_args()
 
+    global INTERVAL, OUT
+    INTERVAL = a.interval
+    OUT = nc.NUBRA_DIR / ("history" if a.interval == "1s" else "history_1m")
     client = nc.login(a.env)
     groups = [g.strip() for g in a.groups.split(",") if g.strip()]
     for asset, ex in {(SPEC[g.split("_")[0]][0], SPEC[g.split("_")[0]][1]) for g in groups if g != "stocks"}:
