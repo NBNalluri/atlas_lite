@@ -4,6 +4,7 @@ __pycache__/
 .env
 kite_credentials
 llm_credentials
+nubra_credentials
 data/
 *.egg-info/
 .pytest_cache/

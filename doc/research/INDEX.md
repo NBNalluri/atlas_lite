@@ -149,6 +149,7 @@ Return Predictability?* (JF 2016).
 | Stress test of the expiry-selling core | `sell_stress.py` | See todo.md | — |
 | Intraday selling scalper (36 cells) | `sell_scalp_1m.py` | None passes | FAIL |
 | Expiry-day decay scalper (80 cells) | `expiry_theta_scalp.py` | Strong 2023-24, faded 2025-26 | FAIL |
+| Self-adjusting (re-centring) intraday short straddle (22 Dec, from an outside slide): sell ATM 09:20 / 10:00; when NIFTY crosses a breakeven (strike ± credit; also ×0.5, 50 pts, 100 pts; close or high/low) buy back and sell the new ATM straddle; flat 15:14. Real 1-min prices, sell open −0.5 / buy close +0.5, charges, 1 lot | `adjusting_straddle.py`, log `adjusting_straddle.log` | 712 days. Slide rule (09:20, breakeven ×1, close): all days −₹225 / +₹29 a day (t −1.1 / +0.1), no better than the plain straddle (−₹363 / +₹141). Expiry days +₹149 / +₹466 (t 0.2 / 0.8); best of 20 expiry cells 10:00, 100 pts on high/low +₹147 / +₹740 (t 0.3 / 1.5). Tighter re-centring loses to costs: ×0.5 on expiry days 13–20 straddles a day, −₹1,400 to −₹3,000 a day; 50 pts −₹900 to −₹1,700 a day on other days. Re-centring cuts the worst day (−₹27.6k → −₹15k) but adds no edge | FAIL |
 | Calm-filtered straddle selling | `deep_sell_calm.py` | Not run (operator: buying only) | — |
 | Today's short straddle from the depth tape | `today_short_straddle.py` | One-day check | — |
 
