@@ -96,6 +96,7 @@ Return Predictability?* (JF 2016).
 | … exits for it (48) | `deep_buy_exits.py` | +50% / −25%: +₹272 / +₹512, less best-day dependent | LEAD |
 | … robustness (5 model settings × cut-offs) | `deep_buy_robust.py` | Top 10% positive in all 5 settings, both periods; top 15–20% ≈ 0 | **LEAD → Vol-buy paper book** |
 | … Deflated Sharpe (5 Dec, protocol check) | `vol_buy_dsr.py` | 119 trades, t 1.42, Sharpe 0.130 = the best-of-48 luck level (0.125); DSR 0.52 / 0.38 / 0.26 for 48 / 210 / 1,000 tries; needs ~535 trades for t 3 | **Not distinguishable from luck** — paper only |
+| White Reality Check + Hansen SPA over a buying universe (22 Dec): 22 entry times × 4 holds × 7 rules (straddle, CE, PE, follow / fade last 15 min, follow / fade move since open) × 3 day filters + 48 Vol-buy exits = 1,932 daily P&L series vs not trading | `reality_check_spa.py` | 712 days: 98 of 1,932 positive, best t 1.44; RC p 1.000, SPA p 1.000 (lower–upper 0.984–1.000); SEARCH RC 0.41 / SPA 0.99–1.00; TEST RC 1.000 / SPA 0.99–1.00; Vol-buy vs its own 48 exits RC 0.13, SPA 0.18 | FAIL — best of the search does not beat not trading |
 | Buy fear (VIX spike → long NIFTY 5 / 10 / 20 days) | `repo_ideas.py` (A) | No excess with t ≥ 2; −17% to −34% worst trades | FAIL |
 | Muravyev-Ni intraday long volatility on NIFTY | (inline check, 4 Dec; see mind map 17) | Gross ≈ 0 in 2023-26; negative after costs | FAIL |
 | Goyal-Saretto realised vs implied, no ML | `literature_setups.py` (L3) | Top 10% / 20% −₹299 / −₹601 and −₹484 / −₹511 | FAIL (model needed) |

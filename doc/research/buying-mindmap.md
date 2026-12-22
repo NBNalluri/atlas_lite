@@ -319,3 +319,12 @@ options, losses near expiry), Bhat-Pandey-Rao 2024 (Muravyev-Ni on NIFTY 2017-20
     nothing per order (exchange members, no ₹20 brokerage), act in microseconds and are first in the queue; from a
     retail account the same edges are 6–10x smaller than the cost. FAIL.
 
+
+27. **White Reality Check + Hansen SPA over the buying universe** (22 Dec; research/scripts/reality_check_spa.py, log
+    reality_check_spa.log). 1,932 daily P&L series on 712 days of real option minutes (22 entry times × 4 holds × 7 rules
+    — ATM straddle, CE, PE, follow / fade the last 15 min, follow / fade the move since the open — × all / expiry /
+    non-expiry days, + the 48 Vol-buy exit cells), benchmark = not trading, stationary bootstrap (block 5, B 3,000).
+    Only 98 of 1,932 positive over 2023-26, best t 1.44: RC p 1.000, SPA p 1.000 (bounds 0.984–1.000). SEARCH: RC 0.41,
+    SPA 0.99–1.00; TEST: RC 1.000, SPA 0.99–1.00; a different "best" in each period. Vol-buy against only its own 48
+    exits: RC 0.13, SPA 0.18 — the closest any buying rule came, still not significant, before counting the ~200 tries
+    that produced it. FAIL: the best of the search does not beat doing nothing.
