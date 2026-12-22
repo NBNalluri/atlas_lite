@@ -17,6 +17,9 @@ reaches --thr starts an episode (logged once until it falls back below); its net
   age_ms    : receive time - newest leg's exchange timestamp (how late the feed shows it)
 Output: data/nubra/boxpaper/box-<day>.jsonl (signals) and box-<day>.health.jsonl (one line a minute: updates,
 median age), report with --report.
+Paper book (live runs only): every signal is paper-filled 1 s later at the quotes then showing and written to the
+atlas_lite ledger data/paper_arb_box.jsonl (book arb_box: open + close at the fill, P&L = the net locked in for
+expiry; 'skip' when a leg's quote was gone). The app shows it in Paper books and the Trades tab.
 
 Usage (Nubra venv):
   data/nubra/venv/bin/python research/scripts/nubra_box_paper.py --until 15:30 --conv --sensex --try-fast-orderbook
@@ -123,9 +126,23 @@ class Chain:
         return out
 
 
+LEDGER = nc.NUBRA_DIR.parent / "paper_arb_box.jsonl"  # atlas_lite paper ledger (Trades tab, book arb_box)
+FILL_AFTER = 1.0  # the paper book fills all legs this many seconds after the signal
+
+
+def entry_exit(kind, k1, k2, px):
+    """(points paid (+) or received (-) for the legs now, points the position settles for at expiry)."""
+    if kind in ("long box", "short box"):
+        legs = px[0] - px[1] + px[2] - px[3]  # long: cost; short: credit
+        return (legs, k2 - k1) if kind == "long box" else (-legs, -(k2 - k1))
+    if kind == "conversion":  # bought future + put, sold call: pays F + P - C, gets K
+        return px[0] + px[1] - px[2], k1
+    return -(px[0] + px[1] - px[2]), -k1  # reversal: gets F + P - C, pays K
+
+
 class Logger:
-    def __init__(self, chains, thr, path: Path):
-        self.chains, self.thr, self.path = chains, thr, path
+    def __init__(self, chains, thr, path: Path, ledger: Path | None = None):
+        self.chains, self.thr, self.path, self.ledger = chains, thr, path, ledger
         self.active: dict = {}  # (chain, key) -> True while the episode lasts
         self.pending: list = []  # [record, due checks]
         self.n_signals = 0
@@ -142,6 +159,8 @@ class Logger:
                 c = due.pop(0)
                 v = cur.get(rec["_id"])
                 rec["after"][str(c)] = round(float(v[1][0]), 1) if v else None  # None: a leg's quote is gone
+                if c == FILL_AFTER and self.ledger is not None:
+                    self.paper_fill(rec, v, now_ns)
             if due:
                 still.append((rec, due))
             else:
@@ -167,6 +186,33 @@ class Logger:
                 self.active.pop(cid, None)
         for cid in [c for c in self.active if c not in cur]:
             self.active.pop(cid)
+
+    def paper_fill(self, rec, v, now_ns):
+        """atlas_lite paper ledger: open + close at the fill (held to expiry, so the P&L is fixed at the fill)."""
+        t = datetime.fromtimestamp(now_ns / 1e9, IST)
+        k1, k2 = rec["k1"], rec["k2"]
+        what = f"{k1:.0f}/{k2:.0f} {rec['kind']}" if k2 is not None else f"{k1:.0f} {rec['kind']}"
+        base = {"ts": t.isoformat(), "day": t.strftime("%Y-%m-%d"), "strategy": "arb_box", "book": "arb_box",
+                "symbol": f"{rec['chain']} {what}", "live_orders": False, "signal_at": rec["t"],
+                "signal_net": rec["net0"], "lots_offered": rec["lots"], "leg_spread_ms": rec["spread_ms"]}
+        if v is None:
+            rows = [{**base, "event": "skip", "reason": f"signal +Rs {rec['net0']:.0f} at {rec['t']}; "
+                     f"a leg had no quote {FILL_AFTER:g} s later: no fill"}]
+        else:
+            ch, (net, (px, qty, ts)) = v
+            entry, settle = entry_exit(rec["kind"], k1, k2, px)
+            gross = (settle - entry) * ch.lot
+            lots = min((int(x) // ch.lot for x in qty if np.isfinite(x)), default=0)
+            common = {**base, "qty": ch.lot, "entry": round(float(entry), 2), "legs": [round(float(x), 2) for x in px],
+                      "lots_offered_at_fill": lots}
+            rows = [{**common, "event": "open", "reason": f"signal +Rs {rec['net0']:.0f} at {rec['t']}; "
+                     f"filled {FILL_AFTER:g} s later"},
+                    {**common, "event": "close", "exit": round(float(settle), 2), "pnl": round(float(net), 2),
+                     "pnl_known": True, "charges": round(float(gross - net), 2),
+                     "reason": f"held to expiry: settles at {settle:g} pts (charges, STT and interest included)"}]
+        with open(self.ledger, "a") as f:
+            for r in rows:
+                f.write(json.dumps(r) + "\n")
 
     def write(self, rec):
         rec = {k: v for k, v in rec.items() if not k.startswith("_")}
@@ -216,7 +262,7 @@ def run_live(a):
 
     OUT.mkdir(parents=True, exist_ok=True)
     day = datetime.now(IST).strftime("%Y-%m-%d")
-    log = Logger(chains, a.thr, OUT / f"box-{day}.jsonl")
+    log = Logger(chains, a.thr, OUT / f"box-{day}.jsonl", ledger=LEDGER)
     lock = threading.Lock()
     health = {"n": 0, "age": []}
 
@@ -289,8 +335,10 @@ def run_replay(a):
     ch = Chain("NIFTY weekly (replay)", "NIFTY", "NSE", exp, sorted(set(d["strike"])))
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"replay-{a.replay}.jsonl"
+    ledger = OUT / f"replay-{a.replay}.ledger.jsonl"  # same format as the paper ledger, kept apart from the app
     path.unlink(missing_ok=True)
-    log = Logger([ch], a.thr, path)
+    ledger.unlink(missing_ok=True)
+    log = Logger([ch], a.thr, path, ledger=ledger)
     t0 = pd.Timestamp(f"{a.replay} 09:15:15", tz="Asia/Kolkata")
     d = d[(d["ts"] >= t0) & (d["ts"] <= pd.Timestamp(f"{a.replay} 15:25", tz="Asia/Kolkata"))]
     for ts, g in d.groupby("ts", sort=True):

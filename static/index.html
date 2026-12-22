@@ -2575,6 +2575,9 @@
           <article class="book-card" data-src="dailyPremium50Line" data-title="Daily ₹50-premium strangle">
             <div class="history-detail book-src" id="dailyPremium50Line">Daily ₹50-premium strangle: —</div>
           </article>
+          <article class="book-card" data-src="arbBoxLine" data-title="Arb · boxes &amp; conversions · Nubra feed · paper">
+            <div class="history-detail book-src" id="arbBoxLine">Arb · boxes &amp; conversions · Nubra feed · paper: —</div>
+          </article>
         </div>
         <h3 class="agent-section-title">LLM buyer switches <span>real Kite orders · each switch is good for today only</span></h3>
         <div class="live-switches">
@@ -7589,6 +7592,32 @@
       return f.enabled ? ` · live ON today (${lv.lots} lot${lv.lots > 1 ? "s" : ""})` : "";
     }
 
+    async function loadArbBox() {
+      const line = document.getElementById("arbBoxLine");
+      if (!line) return;
+      const name = "Arb · boxes & conversions · Nubra feed · paper";
+      try {
+        const resp = await fetch("/api/arb_box");
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const d = await resp.json();
+        if (!d.available) {
+          line.textContent = `${name} · no runs yet (laptop job research/scripts/nubra_box_paper.py; fills 1 s after a ₹100+ signal, held to expiry)`;
+          return;
+        }
+        const t = d.today || {};
+        const a = d.all_days || {};
+        const money = (x) => `${Number(x) >= 0 ? "+" : "−"}₹${Math.abs(Number(x || 0)).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
+        const h = d.health;
+        const feed = h ? ` · feed ${h.t}: ${h.updates} quotes/min, age ${h.age_ms_med ?? "—"} ms` : "";
+        const state = d.running ? "RUNNING" : "idle";
+        const last = d.last ? ` · last: ${d.last.symbol} ${d.last.event === "skip" ? "no fill" : money(d.last.pnl)}` : "";
+        line.textContent = `${name} · ${state} · ${d.day}: ${t.fills} fills, ${t.skips} no-fill, ${money(t.pnl)} (${t.won} won)` +
+          ` · all ${a.days} days: ${a.fills} fills ${money(a.pnl)}` + feed + last;
+      } catch (err) {
+        line.textContent = `${name} · status unavailable`;
+      }
+    }
+
     function renderExpirySell(elId, eb) {
       const line = document.getElementById(elId);
       if (!line) return;
@@ -7756,6 +7785,7 @@
         renderExpirySell("sensexExpiryDayStraddleLine", paper.sensex_expiry_day_straddle || {});
         renderExpirySell("dailyStrangle05Line", paper.daily_strangle_05 || {});
         renderExpirySell("dailyPremium50Line", paper.daily_premium50 || {});
+        loadArbBox();
         renderAgentGates(st.gates || {});
       } catch (err) {
         if (meta) meta.textContent = `Books failed to load: ${err?.message || err}`;
