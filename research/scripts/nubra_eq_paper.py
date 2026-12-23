@@ -63,6 +63,25 @@ class EqArb:
         self.pending: list = []  # signal records waiting for their follow-up reads
         self.n_signals = self.n_updates = 0
 
+    def resume(self, day: str) -> int:
+        """Adopt today's positions a stopped run left open in the ledger; the normal exit rule then closes them."""
+        if self.ledger is None or not self.ledger.exists():
+            return 0
+        idx, last = {s: i for i, s in enumerate(self.syms)}, {}
+        for line in self.ledger.read_text().splitlines():
+            r = json.loads(line)
+            if r.get("day") == day and r.get("event") in ("open", "close"):
+                last[r["symbol"]] = r
+        for sym, r in last.items():
+            name, _, side = sym.partition(" ")
+            if r["event"] != "open" or name not in idx:
+                continue
+            lg = r["legs"]
+            self.pos[idx[name]] = {"state": "open", "side": "A" if side.startswith("buy NSE") else "B", "qty": r["qty"],
+                                   "signal": "earlier run", "est": float("nan"), "buy": lg["buy"], "sell": lg["sell"],
+                                   "bx": lg["buy_exch"], "sx": lg["sell_exch"], "opened": r["ts"]}
+        return len(self.pos)
+
     def update(self, ref_id, bid, ask, bq, aq, ts) -> bool:
         r = self.route.get(ref_id)
         if r is None:

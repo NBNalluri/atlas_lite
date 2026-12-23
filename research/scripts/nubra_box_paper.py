@@ -129,6 +129,8 @@ class Chain:
 
 LEDGER = nc.NUBRA_DIR.parent / "paper_arb_box.jsonl"  # atlas_lite paper ledger (Trades tab, book arb_box)
 FILL_AFTER = 1.0  # the paper book fills all legs this many seconds after the signal
+FILL_GAP = 10.0  # paper-fill only the best new signal of a chain, at most one per chain every this many seconds
+# (live 23 Dec: ~1,500 signals a minute, nearly all stale-leg artifacts; every signal stays in the signal log)
 
 
 def entry_exit(kind, k1, k2, px):
@@ -147,6 +149,7 @@ class Logger:
         self.active: dict = {}  # (chain, key) -> True while the episode lasts
         self.pending: list = []  # [record, due checks]
         self.n_signals = 0
+        self.last_fill: dict = {}  # chain name -> ns of its last paper-fill signal
 
     def tick(self, now_ns):
         cur = {}
@@ -160,7 +163,7 @@ class Logger:
                 c = due.pop(0)
                 v = cur.get(rec["_id"])
                 rec["after"][str(c)] = round(float(v[1][0]), 1) if v else None  # None: a leg's quote is gone
-                if c == FILL_AFTER and self.ledger is not None:
+                if c == FILL_AFTER and self.ledger is not None and rec.get("_fill"):
                     self.paper_fill(rec, v, now_ns)
             if due:
                 still.append((rec, due))
@@ -168,6 +171,7 @@ class Logger:
                 self.write(rec)
         self.pending = still
         # new episodes
+        new = []
         for cid, (ch, (net, (px, qty, ts))) in cur.items():
             if net >= self.thr:
                 if cid in self.active:
@@ -182,11 +186,20 @@ class Logger:
                        "lots": lots, "spread_ms": (max(tsn) - min(tsn)) / 1e6 if tsn else None,
                        "age_ms": (now_ns - max(tsn)) / 1e6 if tsn else None, "after": {}}
                 self.pending.append((rec, list(CHECKS)))
+                new.append(rec)
                 self.n_signals += 1
             else:
                 self.active.pop(cid, None)
         for cid in [c for c in self.active if c not in cur]:
             self.active.pop(cid)
+        best = {}
+        for rec in new:
+            if rec["net0"] > best.get(rec["chain"], {"net0": -np.inf})["net0"]:
+                best[rec["chain"]] = rec
+        for name, rec in best.items():
+            if now_ns - self.last_fill.get(name, 0) >= FILL_GAP * 1e9:
+                rec["_fill"] = rec["paper"] = True
+                self.last_fill[name] = now_ns
 
     def paper_fill(self, rec, v, now_ns):
         """atlas_lite paper ledger: open + close at the fill (held to expiry, so the P&L is fixed at the fill)."""
@@ -270,6 +283,7 @@ def run_live(a):
 
         pairs = load_pairs([g.strip() for g in a.eq.split(",") if g.strip()])
         eq = EqArb(pairs, a.eq_thr, OUT / f"eq-{day}.jsonl")
+        print(f"NSE-BSE positions adopted from an earlier run today: {eq.resume(day)}", flush=True)
         print(f"NSE-BSE stock pairs: {len(pairs)} ({a.eq}), signal at est net >= Rs {a.eq_thr:.0f}", flush=True)
     lock = threading.Lock()
     health = {"n": 0, "age": [], "eq_n": 0, "eq_age": []}

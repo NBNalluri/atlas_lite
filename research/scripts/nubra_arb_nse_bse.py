@@ -40,6 +40,8 @@ def grid(df, sym, day):
     g = pd.date_range(pd.Timestamp(f"{day} 09:15:00", tz="Asia/Kolkata"), pd.Timestamp(f"{day} 15:29:59", tz="Asia/Kolkata"), freq="1s")
     out = s.reindex(s.index.union(g))
     out[["bid", "ask"]] = out[["bid", "ask"]].ffill()
+    # a 0 bid / ask = no orders on that side (e.g. a stock at its price band): no quote, not a price of Rs 0
+    out[["bid", "ask"]] = out[["bid", "ask"]].where(out[["bid", "ask"]] > 0)
     out["traded"] = out["traded"].fillna(False)
     return out.reindex(g)
 
@@ -85,11 +87,22 @@ def run_pair(n, b, thr, lat):
         e = t + lat
         buy, sell = (na[e], bb[e]) if side == "A" else (ba[e], nb[e])
         bx, sx = ("NSE", "BSE") if side == "A" else ("BSE", "NSE")
+        if not (np.isfinite(buy) and np.isfinite(sell)):  # a quote gone by the fill: no trade
+            t = k + 1 if k > t else t + 1
+            continue
         rev = gB if side == "A" else gA  # unwind: sell where bought at its bid, buy back where sold at its ask
         u = e + 1
         while u < FLAT and not (np.isfinite(rev[u]) and rev[u] >= 0):
             u += 1
-        out_sell, out_buy = (nb[u], ba[u]) if side == "A" else (bb[u], na[u])
+        exs, exb = (nb, ba) if side == "A" else (bb, na)
+        if not (np.isfinite(exs[u]) and np.isfinite(exb[u])):  # a side empty at the exit: nearest valid quotes
+            later = [k for k in range(u, len(exs)) if np.isfinite(exs[k]) and np.isfinite(exb[k])]
+            earlier = [k for k in range(u, e, -1) if np.isfinite(exs[k]) and np.isfinite(exb[k])]
+            u = later[0] if later else (earlier[0] if earlier else None)
+        if u is None:  # never a two-sided exit quote all day: assume it unwinds at the entry prices (no gain)
+            u, out_sell, out_buy = FLAT, buy, sell
+        else:
+            out_sell, out_buy = exs[u], exb[u]
         gross = (sell - buy + out_sell - out_buy) * qty
         trades.append((gross - charges4(buy, sell, out_sell, out_buy, qty, bx, sx), u - e, lasted,
                        bool(ntr[t]), bool(btr[t])))
@@ -104,6 +117,7 @@ def main():
         raise SystemExit("no 1s stock data converted yet (run nubra_to_parquet.py)")
     res = defaultdict(list)  # (group, thr, lat) -> trades
     per_day = defaultdict(float)
+    only = set(sys.argv[1].split(",")) if len(sys.argv) > 1 else None  # e.g. small
     for day in days:
         df = pd.read_parquet(root / f"{day}.parquet", columns=["ts", "symbol", "bid", "ask", "traded"])
         df["symbol"] = df["symbol"].astype(str)
@@ -111,6 +125,8 @@ def main():
         pairs = [s for s in syms if f"BSE:{s}" in set(df["symbol"].unique())]
         print(f"{day}: {len(pairs)} pairs", flush=True)
         for s in pairs:
+            if only and GROUP.get(s, "other") not in only:
+                continue
             n, b = grid(df, f"NSE:{s}", day), grid(df, f"BSE:{s}", day)
             for thr in THRS:
                 for lat in LATS:
