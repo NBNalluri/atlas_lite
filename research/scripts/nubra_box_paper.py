@@ -129,6 +129,7 @@ class Chain:
 
 LEDGER = nc.NUBRA_DIR.parent / "paper_arb_box.jsonl"  # atlas_lite paper ledger (Trades tab, book arb_box)
 FILL_AFTER = 1.0  # the paper book fills all legs this many seconds after the signal
+MONTH_STRIKES = 20  # ATM +- strikes for --month chains
 FILL_GAP = 10.0  # paper-fill only the best new signal of a chain, at most one per chain every this many seconds
 # (live 23 Dec: ~1,500 signals a minute, nearly all stale-leg artifacts; every signal stays in the signal log)
 
@@ -271,6 +272,38 @@ def run_live(a):
         sx, sids = chain_from_refdata("SENSEX", "BSE", a.strikes, 100, name="SENSEX weekly")
         chains.append(sx)
         route.update({rid: (sx, k, t) for rid, (k, t) in sids.items()})
+    for spec in [x for x in (a.month or "").split(",") if x.strip()]:
+        # month-end chain + its future (boxes and conversions); 30 Dec: SENSEX monthly box Rs 300+ held up at 1-5 s
+        # in the 16-22 Dec history, each day on one odd strike up to ~1,250 pts from spot -> ATM +-20 strikes
+        asset, exch, step = spec.split(":")
+        step = int(step)
+        try:
+            fut = nc.front_future(asset, exch)
+            fexp = int(fut["expiry"])
+            same = [c for c in chains if c.under == asset and int(c.expiry.strftime("%Y%m%d")) == fexp]
+            if same and len(same[0].K) >= 2 * MONTH_STRIKES + 1:
+                mc = same[0]
+            else:
+                old = same[0] if same else None  # weekly chain that already is the month-end one, but narrower
+                mc, mids = chain_from_refdata(asset, exch, MONTH_STRIKES, step, fexp,
+                                              name=old.name if old else f"{asset} monthly")
+                if old is not None:
+                    chains[chains.index(old)] = mc
+                    mc.fut = old.fut
+                    for r, v in list(route.items()):
+                        if v[0] is old:
+                            if v[1] == "FUT":
+                                route[r] = (mc, "FUT", None)
+                            else:
+                                route.pop(r)
+                else:
+                    chains.append(mc)
+                route.update({rid: (mc, k, t) for rid, (k, t) in mids.items()})
+            if not mc.fut:
+                mc.fut = {"b": np.nan, "a": np.nan, "bq": np.nan, "aq": np.nan, "ts": np.nan}
+                route[int(fut["ref_id"])] = (mc, "FUT", None)
+        except (Exception, SystemExit) as e:  # one missing chain must not stop the day's run
+            print(f"month chain {spec}: {e}", flush=True)
     print("; ".join(f"{c.name}: {len(c.K)} strikes {c.K.min():.0f}-{c.K.max():.0f}" +
                     (" + future" if c.fut else "") for c in chains), flush=True)
 
@@ -436,6 +469,7 @@ def main():
     ap.add_argument("--until", default="15:30", help="IST stop time")
     ap.add_argument("--conv", action="store_true", help="month-end chain + front future: conversions / reversals")
     ap.add_argument("--sensex", action="store_true")
+    ap.add_argument("--month", default="", help="month-end chains + futures, ASSET:EXCH:STEP list, e.g. SENSEX:BSE:100,BANKEX:BSE:100")
     ap.add_argument("--eq", default="", help="NSE-BSE stock-pair paper book: universe groups, e.g. large,mid,small")
     ap.add_argument("--eq-thr", type=float, default=100.0, help="stock pair: est net Rs (Rs 1 lakh a trade) to signal")
     ap.add_argument("--try-fast-orderbook", action="store_true", help="ask for 100 ms order book pushes")

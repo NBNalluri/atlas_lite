@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import nubra_kit as nk  # noqa: E402
@@ -64,7 +65,7 @@ def wide(df, day, col):
 
 def series(group, day, col):
     p = PQ / "1s" / group / f"{day}.parquet"
-    if not p.exists():
+    if not p.exists() or col not in pq.read_schema(p).names:  # some thin futures carry no quotes at all
         return None
     d = pd.read_parquet(p, columns=["ts", col]).drop_duplicates("ts", keep="last").set_index("ts")[col]
     g = grid_index(day)
@@ -161,6 +162,8 @@ def boxes(ch, day, idx, res, tag):
                 + 0.00125 * lot * (np.maximum(S - K[j], 0) + np.maximum(K[i] - S, 0)))
         nets.append((credit - W * disc) * lot - ch_s)
         valids.append(v)
+    if not nets:  # too few quoted strikes for any box (e.g. a thin index's monthly chain)
+        return
     net, valid = np.concatenate(nets, axis=1), np.concatenate(valids, axis=1)
     raw_best = np.nanmax(np.where(valid, net, np.nan), axis=1)
     res[("best", tag)].append(raw_best)
