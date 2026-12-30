@@ -31,6 +31,7 @@ NOTIONAL = 100_000.0
 FILL_AFTER = 1.0
 CHECKS = (0.1, 0.5, 1.0, 2.0)
 LAST_ENTRY, FLAT_AT = (15, 10), (15, 15)
+FIRST_ENTRY = (9, 15)  # pre-open quotes (the logger starts 09:13) cannot be filled: 85 such paper trades 23-29 Dec 'won' +Rs 91k
 
 
 def charges4(buy, sell, out_sell, out_buy, qty, bx, sx):
@@ -133,7 +134,7 @@ class EqArb:
                     p.update(state="exiting", fill_ns=now_ns + int(FILL_AFTER * 1e9), seen_unwind=float(unwind))
             elif p["state"] == "exiting" and now_ns >= p["fill_ns"]:
                 self.fill_exit(i, p, t, f"gap reversed (unwind {p['seen_unwind']:+.2f} seen), filled {FILL_AFTER:g} s later")
-        if hm >= LAST_ENTRY:
+        if hm >= LAST_ENTRY or hm < FIRST_ENTRY:
             return
         # new signals
         for side, g in (("A", gA), ("B", gB)):
