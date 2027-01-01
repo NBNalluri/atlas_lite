@@ -71,6 +71,7 @@ HURDLE_MIN_SHARE: float | None = 0.30  # replay, 46 recorded days with real bid/
 # off +Rs 29,563 (57 trades) / 0.25 +29,847 (56) / 0.30 +35,694 (54) / 0.35 +24,703 (48): it binds on few trades,
 # so the difference is noise-level; 0.30 was the middle of the three cuts named before the run (and the best of them).
 HURDLE_HORIZON_MIN = 60
+SCORE_MIN = 30  # live vote accuracy: NIFTY this many minutes after the vote (the models' own horizon)
 
 
 def paper_model_vote_enabled() -> bool:
@@ -183,6 +184,11 @@ class PaperModelVote(PaperG2T10):
     conf_cut: float | None = None  # None = ENTRY_CONF_CUT (top 10%); the aggressive copy sets AGGR_CONF_CUT
     flat_after_trail: bool = True  # False (aggressive copy): new entries allowed after a trailing-SL sale
     trail_last: dict[str, Any] | None = None  # today's latest trailing-SL sale, for the card
+    # Live vote accuracy (operator's call, 1 Jan 2027): each unanimous vote scored against NIFTY SCORE_MIN minutes later
+    # (same day), from the ledger's vote lines at start and then as votes come in. Shown on the card beside the P&L.
+    _votes: dict | None = None  # day -> {minute: (nifty, side +1 / -1, |confidence|)}
+    _acc: dict | None = None  # bucket -> [n, right, points in the vote's direction]
+    _acc_first: str = ""
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -190,6 +196,48 @@ class PaperModelVote(PaperG2T10):
             self.models = VoteModels()
         if self.conf_cut is not None:
             self.models.conf_cut = float(self.conf_cut)
+        self._votes, self._acc = {}, {}
+        try:
+            lines = self.path.read_text(encoding="utf-8").splitlines() if self.path.is_file() else []
+        except OSError:
+            lines = []
+        for line in lines:
+            if '"event":"vote"' not in line:
+                continue
+            try:
+                ev = json.loads(line)
+                up = int(ev["up"])
+                self._score_vote(str(ev["day"]), str(ev["candle"]), float(ev["nifty"]),
+                                 1 if up == 3 else -1 if up == 0 else 0, float(ev.get("confidence") or 0.0))
+            except (ValueError, KeyError, TypeError):
+                continue
+
+    def _score_vote(self, day: str, candle: str, nifty: float, side: int, conf: float) -> None:
+        """Remember this vote (side +1 all up, -1 all down, 0 split) and score the one SCORE_MIN minutes earlier."""
+        m = _mins(candle)
+        votes = self._votes.setdefault(day, {})
+        votes[m] = (nifty, side, abs(conf))
+        old = votes.get(m - SCORE_MIN)
+        if old is None or old[1] == 0:
+            return
+        pts = old[1] * (nifty - old[0])
+        cut = float(getattr(self.models, "conf_cut", ENTRY_CONF_CUT))
+        buckets = ["agree"] + (["confident", f"confident:{day}"] if old[2] >= cut else [])
+        for b in buckets:
+            a = self._acc.setdefault(b, [0, 0, 0.0])
+            a[0] += 1
+            a[1] += pts > 0
+            a[2] += pts
+        self._acc_first = self._acc_first or day
+        for d in [d for d in self._votes if d < day]:  # keep only today's votes in memory
+            del self._votes[d]
+
+    def vote_accuracy(self) -> dict[str, Any]:
+        def one(b: str) -> dict[str, Any] | None:
+            a = self._acc.get(b)
+            return {"n": a[0], "right": round(a[1] / a[0], 3), "avg_pts": round(a[2] / a[0], 1)} if a and a[0] else None
+        return {"horizon_min": SCORE_MIN, "since": self._acc_first or None, "cut": round(float(getattr(self.models, "conf_cut", ENTRY_CONF_CUT)), 4),
+                "confident": one("confident"), "confident_today": one(f"confident:{self.day}"), "agree": one("agree")}
 
     def decision_due(self, now: datetime) -> bool:
         """Once a minute from second 3, 09:16 until this book's square-off (G2T10's own stops at 15:08)."""
@@ -326,6 +374,8 @@ class PaperModelVote(PaperG2T10):
         else:
             action = "no trade: models split"
         last_event = self.last_event
+        side = 1 if n_up == len(v["up"]) else -1 if n_up == 0 else 0
+        self._score_vote(self.day, candle, round(nifty, 2), side, float(v["confidence"]))
         self._append({"event": "vote", "ts": now.isoformat(), "day": self.day, "candle": candle, "nifty": round(nifty, 2),
                       "scores": v["scores"], "up": n_up, "confidence": v["confidence"], "needed": v["needed"],
                       "leg": v["leg"], "action": action, **({"trail": trail} if trail else {})})
@@ -407,6 +457,7 @@ class PaperModelVote(PaperG2T10):
                          "flat_after": self.flat_after_trail}
         snap["models"] = self.models.version if self.models else None
         snap["last_hurdle"] = self.last_hurdle
+        snap["vote_accuracy"] = self.vote_accuracy()
         cut = float(getattr(self.models, "conf_cut", ENTRY_CONF_CUT))
         snap["window"] = (f"votes every minute on the {FIRST_BAR}-{LAST_BAR} candles · 1 lot ATM CE/PE when all 3 models "
                           f"agree and are confident ({'top 10%' if cut >= ENTRY_CONF_CUT else 'top 20%'}, ±{cut})"

@@ -260,3 +260,20 @@ def test_aggressive_copy_enters_again_after_a_trailing_sl_sale(tmp_path: Path) -
     again = PaperModelVote(path=tmp_path / "a.jsonl", models=FixedVote(None), flat_after_trail=False)  # type: ignore[arg-type]
     again.on_frame(now=t("10:20"), feed=feed_at("10:20", 25040.0), book=Book())  # restart: PE trail rebuilt
     assert again.trail_done is None and again.trail is not None and again.trail["leg"] == "pe"
+
+
+def test_live_vote_accuracy_scores_votes_30_minutes_later_and_survives_a_restart(tmp_path: Path) -> None:
+    path = tmp_path / "mv.jsonl"
+    rows = []
+    for i, (up, conf, px) in enumerate([(3, 0.05, 25000), (0, -0.05, 25010), (3, 0.01, 25020)]):  # 10:00, 10:01, 10:02
+        rows.append({"event": "vote", "day": DAY, "candle": f"10:0{i}", "nifty": px, "up": up, "confidence": conf})
+    for i, px in enumerate([25030, 24990, 25000]):  # 10:30, 10:31, 10:32
+        rows.append({"event": "vote", "day": DAY, "candle": f"10:3{i}", "nifty": px, "up": 1, "confidence": 0.0})
+    path.write_text("\n".join(json.dumps(r, separators=(",", ":")) for r in rows) + "\n")
+    b = PaperModelVote(path=path)
+    acc = b.vote_accuracy()
+    # confident: 10:00 UP (+30 right), 10:01 DOWN (25010 -> 24990: +20 right); 10:02 UP below the cut (-20, wrong)
+    assert acc["confident"] == {"n": 2, "right": 1.0, "avg_pts": 25.0}
+    assert acc["agree"] == {"n": 3, "right": 0.667, "avg_pts": 10.0} and acc["since"] == DAY and acc["horizon_min"] == 30
+    b.day = DAY
+    assert b.snapshot()["vote_accuracy"]["confident_today"]["n"] == 2

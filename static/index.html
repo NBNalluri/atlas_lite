@@ -7172,7 +7172,14 @@
       const trail = tr.done
         ? ` · trailing SL sold ${String(tr.done.leg || "").toUpperCase()} @ ${tr.done.exit} (PnL ${tr.done.pnl})${tr.flat_after === false ? ": may enter again" : ": flat for the rest of the day"}`
         : (tr.open ? ` · trailing SL: best +${tr.open.best} pts${tr.open.armed ? ", armed: sells after giving back half" : ` (arms at +${tr.arm_pts})`}` : "");
-      line.textContent = `${name} · ${head} · today: ${g.trades_today ?? 0} trades, PnL ${g.realized_today ?? 0}${vote}${trail}`
+      const acc = g.vote_accuracy || {};
+      const fmtAcc = (a) => `${a.n} votes, right ${Math.round(a.right * 100)}%, avg ${a.avg_pts >= 0 ? "+" : ""}${a.avg_pts} pts`;
+      const accTxt = acc.confident
+        ? ` · vote accuracy (NIFTY ${acc.horizon_min} min later, confident votes since ${acc.since}): ${fmtAcc(acc.confident)}`
+          + (acc.confident_today ? ` · today ${fmtAcc(acc.confident_today)}` : "")
+          + (acc.agree ? ` · all unanimous votes ${Math.round(acc.agree.right * 100)}%` : "")
+        : "";
+      line.textContent = `${name} · ${head} · today: ${g.trades_today ?? 0} trades, PnL ${g.realized_today ?? 0}${vote}${trail}${accTxt}`
         + (g.last_reject && !p ? ` · ${g.last_reject}` : "");
     }
 
