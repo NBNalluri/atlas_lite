@@ -2530,6 +2530,9 @@
           <article class="book-card" data-src="indicatorVoteLine" data-title="Indicator vote (8) · trailing SL + target · 50 lots">
             <div class="history-detail book-src" id="indicatorVoteLine">Indicator vote (8) · trailing SL + target · 50 lots: —</div>
           </article>
+          <article class="book-card" data-src="momentumScalpLine" data-title="Momentum scalper · +10 / −5 trailing · 50 lots">
+            <div class="history-detail book-src" id="momentumScalpLine">Momentum scalper · +10 / −5 trailing · 50 lots: —</div>
+          </article>
           <article class="book-card" data-src="darvasStLine" data-title="Darvas box + Supertrend · afternoon trend days">
             <div class="history-detail book-src" id="darvasStLine">Darvas box + Supertrend · afternoon trend days: —</div>
           </article>
@@ -7317,6 +7320,24 @@
         + (g.last_reject && !p ? ` · ${g.last_reject}` : "");
     }
 
+    // Momentum scalper (paper only, 50 lots): 12 pts in 60 s with the trend and order-book pressure; +10 / -5 trailing.
+    function renderMomentumScalp(g) {
+      const line = document.getElementById("momentumScalpLine");
+      if (!line) return;
+      const name = g.name || "Momentum scalper · +10 / −5 trailing · 50 lots";
+      if (!g.enabled) {
+        line.textContent = `${name} · off (ATLAS_LITE_PAPER_MOMENTUM_SCALP=0)`;
+        return;
+      }
+      const p = g.position;
+      const head = p ? `holding ${String(p.leg || "").toUpperCase()} ${p.strike} × ${p.qty} @ ${p.fill} · open PnL ${p.open_pnl ?? "—"}`
+        + ` · stop ${p.stop ?? "—"}, target ${p.target ?? "—"}${p.steps ? ` (trailed ${p.steps}×)` : ""}` : "FLAT";
+      const s = g.last_signal;
+      const sig = s ? ` · last signal ${s.at}: ${s.side > 0 ? "UP" : "DOWN"} ${s.move} pts/60s, pressure ${s.pressure ?? "—"}` : "";
+      line.textContent = `${name} · ${head} · trend ${g.trend || "—"} · today: ${g.trades_today ?? 0} trades, PnL ${g.realized_today ?? 0}${sig}`
+        + (g.last_reject && !p ? ` · ${g.last_reject}` : "");
+    }
+
     // Darvas box + Supertrend (paper only): 15-min box break with the day's trend, out on a Supertrend flip.
     function renderDarvasSt(g) {
       const line = document.getElementById("darvasStLine");
@@ -7814,6 +7835,7 @@
         renderDarvasSt(paper.darvas_st || {});
         renderSupertrend1m(paper.supertrend_1m || {});
         renderIndicatorVote(paper.indicator_vote || {});
+        renderMomentumScalp(paper.momentum_scalp || {});
         renderSizeColour(paper.size_colour || {});
         renderVolBuy(paper.vol_buy || {});
         renderVolBuy(paper.vol_buy_r125 || {}, "volBuyR125Line", "Vol-buy R ≥ 1.25 · bid/ask mid (comparison)");
@@ -8332,7 +8354,7 @@
     // ---- paper positions on the option chain and the chart (display only) ----
     // One selector filters both: "off", "all" or a single book. Kept light: small triangles, P&L only on exits.
     const PAPER_SHORT = {
-      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
+      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", momentum_scalp: "Scalp", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
       expiry_day_straddle: "ExpDay", sensex_expiry_day_strangle: "SX", sensex_expiry_day_straddle: "SXstr",
       daily_strangle_05: "D0.5%", daily_premium50: "D₹50", expiry_afternoon_straddle: "Exp13", sensex_eve_close_strangle: "SXeve", nifty_eve_close_strangle: "NFeve",
     };

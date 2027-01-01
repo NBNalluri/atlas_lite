@@ -156,6 +156,9 @@ class PaperIndicatorVote(PaperG2T10):
     wants_recent_bars: bool = True  # the engine adds 'bars_recent' (yesterday + today) for the indicators' warm-up
     last_vote: dict[str, Any] | None = None
     levels: dict[str, Any] | None = None  # open trade: stop, target, steps (restored from the ledger)
+    stop_pts: float = STOP_PTS
+    target_step: float = TARGET_STEP
+    lock_pts: float = LOCK_PTS
 
     def decision_due(self, now: datetime) -> bool:
         hm = now.strftime("%H:%M")
@@ -173,7 +176,7 @@ class PaperIndicatorVote(PaperG2T10):
         if self.position is None or not self.path.is_file():
             return
         fill = float(self.position["fill"])
-        lv = {"stop": round(fill - STOP_PTS, 2), "target": round(fill + TARGET_STEP, 2), "steps": 0}
+        lv = {"stop": round(fill - self.stop_pts, 2), "target": round(fill + self.target_step, 2), "steps": 0}
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -244,14 +247,14 @@ class PaperIndicatorVote(PaperG2T10):
         ev = self._append({"event": "open", "ts": now.isoformat(), "day": self.day, "leg": leg, "symbol": symbol,
                            "strike": strike, "qty": qty, "lots": self.lots, "fill": round(px, 2),
                            "entry": round(px, 2), "side": "long", "nifty": v["nifty"], "votes": v["votes"],
-                           "stop": round(px - STOP_PTS, 2), "target": round(px + TARGET_STEP, 2),
+                           "stop": round(px - self.stop_pts, 2), "target": round(px + self.target_step, 2),
                            "reason": f"indicator vote {v['sum']:+d} of 8 on the {v['bar']} 5-min bar"})
         if ev is None:
             return None
         self.trades += 1
         self.position = {"leg": leg, "symbol": symbol, "strike": strike, "qty": qty, "fill": round(px, 2),
                          "opened_at": now.isoformat()}
-        self.levels = {"stop": round(px - STOP_PTS, 2), "target": round(px + TARGET_STEP, 2), "steps": 0}
+        self.levels = {"stop": round(px - self.stop_pts, 2), "target": round(px + self.target_step, 2), "steps": 0}
         self.last_reject = None
         return ev
 
@@ -261,15 +264,15 @@ class PaperIndicatorVote(PaperG2T10):
         assert pos is not None
         if self.levels is None:
             fill = float(pos["fill"])
-            self.levels = {"stop": round(fill - STOP_PTS, 2), "target": round(fill + TARGET_STEP, 2), "steps": 0}
+            self.levels = {"stop": round(fill - self.stop_pts, 2), "target": round(fill + self.target_step, 2), "steps": 0}
         bid = self._sell_px(book, str(pos["symbol"]))
         if bid is None:
             return None
         lv = self.levels
         stepped = False
         while bid >= lv["target"]:
-            lv["stop"] = round(max(lv["stop"], lv["target"] - LOCK_PTS), 2)
-            lv["target"] = round(lv["target"] + TARGET_STEP, 2)
+            lv["stop"] = round(max(lv["stop"], lv["target"] - self.lock_pts), 2)
+            lv["target"] = round(lv["target"] + self.target_step, 2)
             lv["steps"] += 1
             stepped = True
         if stepped:

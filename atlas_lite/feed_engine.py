@@ -140,6 +140,12 @@ from atlas_lite.paper_indicator_vote import (
     PaperIndicatorVote,
     paper_indicator_vote_enabled,
 )
+from atlas_lite.paper_momentum_scalp import (
+    LEDGER_NAME as MOMENTUM_SCALP_LEDGER,
+    NAME as MOMENTUM_SCALP_NAME,
+    PaperMomentumScalp,
+    paper_momentum_scalp_enabled,
+)
 from atlas_lite.paper_supertrend_1m import (
     LEDGER_NAME as SUPERTREND_1M_LEDGER,
     NAME as SUPERTREND_1M_NAME,
@@ -350,7 +356,7 @@ def _num(v: Any) -> float | None:
 
 # Short labels for the chain tags and chart markers (paper books that hold options).
 MARK_LABELS: dict[str, str] = {
-    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "indicator_vote": "Ind vote", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
+    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "indicator_vote": "Ind vote", "momentum_scalp": "Scalper", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
     "expiry_day_straddle": "Exp-day straddle", "sensex_expiry_day_strangle": "SX exp-day ±0.5%",
     "sensex_expiry_day_straddle": "SX exp-day straddle", "daily_strangle_05": "Daily ±0.5%",
     "daily_premium50": "Daily ₹50", "expiry_afternoon_straddle": "Exp 13:00 straddle",
@@ -627,6 +633,13 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
         "stop −20 option pts; at each +30 the stop locks 15 below it and the target moves up 30 (trailing target) · "
         "square-off 15:14 · one at a time",
     ),
+    "momentum_scalp": (
+        "every second 09:20–14:45 · NIFTY ≥ 12 pts in 60 s with the 1-min EMA9/21 trend and the future's buy/sell qty ≥ 1.2 "
+        "(≤ 0.83 down) → 50 lots ATM CE / PE at the ask · paper only (operator's call 1 Jan 2027; tick test 1 lot −₹43 a "
+        "trade, Dec only for pressure, built to watch)",
+        "stop −5 option pts; at each +10 the stop locks 5 below it and the target moves up 10 (trailing target) · time "
+        "stop 30 min · square-off 15:14 · one at a time",
+    ),
     "supertrend_1m": (
         "Supertrend(7, 3) on 1-min candles, all day · each flip: sell the held option, buy 1 lot ATM CE (up) / PE (down) "
         "at the ask · paper only (operator's call 3 Dec 2026; backtest ≈ −₹2,000 a day, 10–12 trades a day, built to watch)",
@@ -776,6 +789,7 @@ class FeedEngine:
     _paper_darvas_st: PaperDarvasST | None = field(default=None, repr=False)
     _paper_supertrend_1m: PaperSupertrend1m | None = field(default=None, repr=False)
     _paper_indicator_vote: PaperIndicatorVote | None = field(default=None, repr=False)
+    _paper_momentum_scalp: PaperMomentumScalp | None = field(default=None, repr=False)
     _paper_size_colour: PaperSizeColour | None = field(default=None, repr=False)
     _paper_vol_buy: PaperVolBuy | None = field(default=None, repr=False)
     _paper_vol_buy_r125: PaperVolBuy | None = field(default=None, repr=False)
@@ -1123,6 +1137,10 @@ class FeedEngine:
             self._paper_indicator_vote = PaperIndicatorVote(path=self.data_dir / INDICATOR_VOTE_LEDGER,
                                                             lot_size=self._nifty_option_lot())
             self._log.info("indicator_vote book: paper, 8-indicator vote, trailing SL + target, 50 lots")
+        if paper_momentum_scalp_enabled():  # operator's call 1 Jan 2027: paper only, 50 lots, expected to lose
+            self._paper_momentum_scalp = PaperMomentumScalp(path=self.data_dir / MOMENTUM_SCALP_LEDGER,
+                                                            lot_size=self._nifty_option_lot())
+            self._log.info("momentum_scalp book: paper, 12 pts / 60 s + trend + pressure, +10 / -5 trailing, 50 lots")
         if paper_size_colour_enabled():  # operator's call 4 Dec 2026: paper only, OI colour + size forecast
             self._paper_size_colour = PaperSizeColour(path=self.data_dir / SIZE_COLOUR_LEDGER,
                                                       lot_size=self._nifty_option_lot())
@@ -1299,6 +1317,8 @@ class FeedEngine:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_supertrend_1m)))
         if self._paper_indicator_vote is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_indicator_vote)))
+        if self._paper_momentum_scalp is not None:
+            self._tasks.append(asyncio.create_task(self._paper_momentum_scalp_loop(self._paper_momentum_scalp)))
         if self._paper_size_colour is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_size_colour)))
         if self._paper_vol_buy is not None:
@@ -2434,7 +2454,8 @@ class FeedEngine:
         if llm is not None and llm.position is not None:
             out.append((llm.position.symbol, int(llm.position.strike or 0)))
         for g2 in (self._paper_g2t10, self._paper_model_vote, self._paper_model_vote_aggr, self._paper_darvas_st,
-                   self._paper_supertrend_1m, self._paper_indicator_vote, self._paper_size_colour,
+                   self._paper_supertrend_1m, self._paper_indicator_vote, self._paper_momentum_scalp,
+                   self._paper_size_colour,
                    self._paper_us_fade, self._paper_stretch,
                    self._paper_stretch_060, self._paper_llm_buy_v2, self._paper_llm_buy_v3):
             if g2 is not None and isinstance(g2.position, dict) and g2.position.get("symbol"):
@@ -3862,6 +3883,49 @@ class FeedEngine:
                 self._log.warning("%s book failed: %s", book.strategy, exc)
                 await asyncio.sleep(1.0)
 
+    async def _paper_momentum_scalp_loop(self, book: PaperMomentumScalp) -> None:
+        """Momentum scalper: every second with NIFTY spot and the future's buy / sell quantity; the minute feed (ATM
+        symbols, today's 1-minute bars) is rebuilt once a minute. Paper only."""
+        from atlas_lite.metrics import quote_buy_qty, quote_sell_qty
+        feed: dict[str, Any] = {}
+        feed_minute = ""
+        while True:
+            try:
+                now = datetime.now(IST)
+                if now.weekday() >= 5 and book.position is None:
+                    await asyncio.sleep(30.0)
+                    continue
+                nb = self.notebooks.get("nifty")
+                hm = now.strftime("%H:%M")
+                if nb is None or not ("09:15" <= hm <= "15:30"):
+                    await asyncio.sleep(5.0)
+                    continue
+                if hm != feed_minute and now.second >= 2:
+                    f = self.build_feed("nifty")
+                    if f and not f.get("error") and nb.bar_builder:
+                        day_prefix = now.strftime("%Y-%m-%d")
+                        feed = {**f, "bars_today": [b for b in nb.bar_builder.bars[-400:]
+                                                    if str(b.get("t") or "").startswith(day_prefix)]}
+                        feed_minute = hm
+                pressure = None
+                if nb.universe and nb.universe.fut_symbol:
+                    row = self.book.get(nb.universe.fut_symbol)
+                    bq, sq = quote_buy_qty(row), quote_sell_qty(row)
+                    pressure = (float(bq) / float(sq)) if bq and sq else None
+                if book.position is None and self._agent_gates and not self._agent_gates.entries_allowed(book.strategy, now):
+                    book.last_reject = "gate_paused"
+                    await asyncio.to_thread(book.on_tick, now=now, spot=self._spot(nb), pressure=None, minute_feed={},
+                                            book=self.book)
+                else:
+                    await asyncio.to_thread(book.on_tick, now=now, spot=self._spot(nb), pressure=pressure,
+                                            minute_feed=feed, book=self.book)
+                await asyncio.sleep(1.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._log.warning("momentum_scalp book failed: %s", exc)
+                await asyncio.sleep(1.0)
+
     async def _refresh_gamma_oi(self, now: datetime) -> None:
         """Load the previous session's open interest once a trading morning; retry every 10 min."""
         gamma = self._gamma_oi
@@ -4447,6 +4511,7 @@ class FeedEngine:
         for key, g2 in (("g2t10", self._paper_g2t10), ("model_vote", self._paper_model_vote),
                         ("model_vote_aggr", self._paper_model_vote_aggr), ("darvas_st", self._paper_darvas_st),
                         ("supertrend_1m", self._paper_supertrend_1m), ("indicator_vote", self._paper_indicator_vote),
+                        ("momentum_scalp", self._paper_momentum_scalp),
                         ("size_colour", self._paper_size_colour),
                         ("us_fade", self._paper_us_fade), ("stretch_1400", self._paper_stretch),
                         ("stretch_060_1510", self._paper_stretch_060), ("llm_buy_v2", self._paper_llm_buy_v2),
@@ -4490,6 +4555,8 @@ class FeedEngine:
             files["supertrend_1m"] = self._paper_supertrend_1m.path
         if self._paper_indicator_vote is not None:
             files["indicator_vote"] = self._paper_indicator_vote.path
+        if self._paper_momentum_scalp is not None:
+            files["momentum_scalp"] = self._paper_momentum_scalp.path
         if self._paper_size_colour is not None:
             files["size_colour"] = self._paper_size_colour.path
         if self._paper_vol_buy is not None:
@@ -4795,6 +4862,12 @@ class FeedEngine:
             if self._paper_indicator_vote is not None
             else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "indicator_vote",
                   "name": INDICATOR_VOTE_NAME}
+        )
+        body["momentum_scalp"] = (
+            self._paper_momentum_scalp.snapshot(self.book)
+            if self._paper_momentum_scalp is not None
+            else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "momentum_scalp",
+                  "name": MOMENTUM_SCALP_NAME}
         )
         body["darvas_st"] = (
             self._paper_darvas_st.snapshot(self.book)
