@@ -463,6 +463,23 @@ def test_nifty_eve_close_strangle_is_the_sensex_rule_on_nifty(tmp_path: Path) ->
     assert close and close["event"] == "close" and close["reason"] == "expiry"
 
 
+def test_eve_close_books_trade_50_paper_lots_live_size_unchanged(tmp_path: Path, monkeypatch) -> None:
+    from atlas_lite.paper_expiry_sell import BOOKS, live_lots
+
+    assert BOOKS["sensex_eve_close_strangle"]["lots"] == 50 and BOOKS["nifty_eve_close_strangle"]["lots"] == 50
+    cfg = BOOKS["sensex_eve_close_strangle"]
+    b = PaperExpirySell(path=tmp_path / "sxe.jsonl", strategy="sensex_eve_close_strangle", sessions=cfg["sessions"],
+                        dist=cfg["dist"], wing_pct=cfg["wing_pct"], stop=cfg["stop"], min_vix=cfg["min_vix"],
+                        lot_size=20, lots=cfg["lots"], entry_at=cfg["entry_at"], entry_closed=cfg["entry_closed"],
+                        exit_at=cfg["exit_at"])
+    ev = frame(b, t(EVE, "15:25"), chain(), vix=None)
+    assert ev and ev["qty"] == 1000 and ev["lots"] == 50
+    again = PaperExpirySell(path=tmp_path / "sxe.jsonl", strategy="sensex_eve_close_strangle", lot_size=20)
+    assert again.position is not None and again.position.qty == 1000  # a restart keeps the ledger's size
+    monkeypatch.delenv("ATLAS_LITE_SENSEX_EVE_LIVE_LOTS", raising=False)
+    assert live_lots() == 1  # real orders keep their own host setting
+
+
 def test_sensex_eve_close_strangle_entry_window_and_event_night_skip(tmp_path: Path) -> None:
     late = sensex_eve(tmp_path / "late")
     assert frame(late, t(EVE, "15:29"), chain()) is None  # window 15:25-15:29 closed

@@ -130,7 +130,7 @@ BOOKS: dict[str, dict[str, Any]] = {
     "sensex_eve_close_strangle": {"index": "sensex", "ledger": "paper_sensex_eve_close_strangle.jsonl", "sessions": 1,
                                   "dist": 0.005, "wing_pct": None, "stop": 0.5, "min_vix": None,
                                   "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
-                                  "skip_expiries": (),
+                                  "skip_expiries": (), "lots": 50,  # paper 50 lots from 1 Jan 2027 (operator's call)
                                   "name": "SENSEX eve-close strangle ±0.5% (15:25)"},
     # 1 Jan 2027 (operator's call: "let both books run"): the SENSEX rule above on NIFTY, as a paper COMPARISON. It
     # failed its backtests on NIFTY: real 1-minute prices Aug 2023 - Jul 2026 +Rs 125 a week (t 0.3), worst week -Rs 60k
@@ -139,7 +139,7 @@ BOOKS: dict[str, dict[str, Any]] = {
     "nifty_eve_close_strangle": {"index": "nifty", "ledger": "paper_nifty_eve_close_strangle.jsonl", "sessions": 1,
                                  "dist": 0.005, "wing_pct": None, "stop": 0.5, "min_vix": None,
                                  "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
-                                 "skip_expiries": (),
+                                 "skip_expiries": (), "lots": 50,  # paper 50 lots from 1 Jan 2027 (operator's call)
                                  "name": "NIFTY eve-close strangle ±0.5% (15:25, comparison)"},
 }
 
@@ -198,6 +198,7 @@ class PaperExpirySell:
     min_vix: float | None = None
     size_up_vix: float | None = SIZE_UP_VIX
     lot_size: int = DEFAULT_LOT_SIZE
+    lots: int = 1  # paper lots a trade (the live trade has its own size: live_lots())
     name: str = ""
     retired: bool = False  # no new trades; an open position still runs to its stops or the expiry close
     entry_at: tuple[int, int] = ENTRY_AT  # entry window [entry_at, entry_closed) and the expiry-day close (IST)
@@ -442,7 +443,7 @@ class PaperExpirySell:
                 return None
             spec += [(lc, "CE", +1), (lp, "PE", +1)]  # wings first, as live orders would be
         spec += [(sc, "CE", -1), (sp, "PE", -1)]
-        lots = lots_for_vix(vix, self.size_up_vix)
+        lots = lots_for_vix(vix, self.size_up_vix) * max(1, int(self.lots))
         qty = lots * int(self.lot_size)
         legs: list[Leg] = []
         for k, opt, sign in spec:

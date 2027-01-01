@@ -30,6 +30,14 @@ from atlas_lite.metrics import quote_ltp
 
 STRATEGY = "vol_buy"
 LEDGER_NAME = "paper_vol_buy.jsonl"
+# Second book (operator's call 1 Jan 2027): same model and exits, R cut 1.25 and the straddle priced at the bid / ask
+# mid. Research 2023-26 by R band (straddle held to 15:10, a trade): 1.11-1.25 +Rs 95 / -Rs 66, 1.25-1.50 +Rs 449 /
+# +Rs 360; fresh replay 19 Aug - 22 Dec 2026 (vol_buy_replay.py): R < 1.25 -Rs 3,442 on 3, R >= 1.25 +Rs 5,926 on 5.
+# The cut was read off those numbers (one more trial): a side-by-side comparison, the 1.113 book stays the control.
+R125_STRATEGY = "vol_buy_r125"
+R125_LEDGER_NAME = "paper_vol_buy_r125.jsonl"
+R125_NAME = "Vol-buy R ≥ 1.25 · bid/ask mid (comparison)"
+R125_CUT = 1.25
 DAILY_NAME = "vol_buy_daily.json"
 NAME = "Vol-buy · size model vs straddle price"
 MODEL_FILE = Path(__file__).with_name("vol_buy_model.json")
@@ -119,6 +127,9 @@ class PaperVolBuy:
     name: str = NAME
     wants_prev_day: bool = False
     model: TreeModel | None = None
+    r_cut: float | None = None  # None: the model file's cut (1.113)
+    use_mid: bool = False  # price the straddle for R at the bid / ask mid (else the last traded price)
+    record_daily: bool = True  # False: read the shared daily history, never write it (the second book)
     day: str = ""
     done_minute: str = ""
     position: dict[str, Any] | None = None
@@ -133,6 +144,8 @@ class PaperVolBuy:
     def __post_init__(self) -> None:
         if self.model is None:
             self.model = TreeModel()
+        if self.r_cut is None:
+            self.r_cut = self.model.r_cut
         if self.daily_path is None:
             self.daily_path = self.path.with_name(DAILY_NAME)
 
@@ -198,6 +211,9 @@ class PaperVolBuy:
         return [d[k] for k in sorted(d) if k < today and all(x in d[k] for x in ("o", "h", "l", "c", "vix_close"))][-5:]
 
     def _record_day(self, today: str, bars: list[dict[str, Any]], vix: float | None) -> None:
+        if not self.record_daily:
+            self.daily_written = today
+            return
         if self.daily_written == today or not bars or vix is None:
             return
         d = self._daily()
@@ -215,6 +231,15 @@ class PaperVolBuy:
         q = book.get(sym) or {}
         b = q.get("bid")
         return float(b) if b else quote_ltp(q)
+
+    def _price(self, book: Any, sym: str) -> float | None:
+        """Straddle leg price for R: last trade, or (use_mid) the bid / ask mid when both sides are quoted."""
+        q = book.get(sym) or {}
+        if self.use_mid:
+            b, a = q.get("bid"), q.get("ask")
+            if b and a and float(b) > 0 and float(a) >= float(b):
+                return (float(b) + float(a)) / 2
+        return quote_ltp(q)
 
     def _ask(self, book: Any, sym: str) -> float | None:
         q = book.get(sym) or {}
@@ -305,7 +330,7 @@ class PaperVolBuy:
             log("no option symbols")
             return None
         ce_sym, pe_sym = chain_symbol(ce_sym0, atm, K, "CE"), chain_symbol(ce_sym0, atm, K, "PE")
-        ce, pe = quote_ltp(book.get(ce_sym)), quote_ltp(book.get(pe_sym))
+        ce, pe = self._price(book, ce_sym), self._price(book, pe_sym)
         if not ce or not pe:
             log("no straddle quote", strike=K)
             return None
@@ -314,8 +339,8 @@ class PaperVolBuy:
         implied = (ce + pe) * math.sqrt((_mins(EXIT_AT) - _mins(hm)) / left)
         R = forecast / implied if implied > 0 else 0.0
         info = {"forecast_pts": round(forecast, 1), "implied_pts": round(implied, 1), "R": round(R, 3),
-                "cut": round(self.model.r_cut, 3), "strike": K}
-        if R < self.model.r_cut:
+                "cut": round(self.r_cut, 3), "strike": K}
+        if R < self.r_cut:
             log("no trade: the price already covers the expected move", **info)
             return None
         ca, pa = self._ask(book, ce_sym), self._ask(book, pe_sym)
@@ -327,7 +352,7 @@ class PaperVolBuy:
         for leg, sym, fill in (("ce", ce_sym, ca), ("pe", pe_sym, pa)):
             self._append({"event": "open", "ts": now.isoformat(), "day": today, "trade_id": tid, "leg": leg, "symbol": sym,
                           "strike": K, "qty": q, "fill": round(fill, 2), "entry": round(fill, 2), "side": "long", "nifty": spot,
-                          "reason": f"model expects {forecast:.0f} pts to 15:10 vs {implied:.0f} priced (R {R:.2f} ≥ {self.model.r_cut:.2f})"})
+                          "reason": f"model expects {forecast:.0f} pts to 15:10 vs {implied:.0f} priced (R {R:.2f} ≥ {self.r_cut:.2f})"})
         self.position = {"trade_id": tid, "strike": K, "ce_symbol": ce_sym, "pe_symbol": pe_sym, "ce_fill": round(ca, 2),
                          "pe_fill": round(pa, 2), "qty": q, "cost": round(ca + pa, 2), "opened_at": now.isoformat()}
         self.traded_today = True
@@ -349,5 +374,5 @@ class PaperVolBuy:
                 "day": self.day, "position": pos, "trades_today": self.trades, "realized_today": round(self.realized, 2),
                 "last_slot": self.last_slot, "history_days": len(self._prev_days(self.day or "9999")),
                 "window": "09:30 / 10:00 / 11:00 / 12:00 / 13:00 / 14:00 on non-expiry days · buy the ATM straddle when the "
-                          f"size model expects ≥ {self.model.r_cut:.2f}× the move the price implies to 15:10 · +50% take "
+                          f"size model expects ≥ {self.r_cut:.2f}× the move the price implies to 15:10 · +50% take "
                           "profit / −25% stop / 15:10 · one a day · research +₹272 / +₹512 a trade (t ≈ 1.2, a lead)"}

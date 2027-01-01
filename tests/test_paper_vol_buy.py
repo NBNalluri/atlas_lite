@@ -100,3 +100,37 @@ def test_stop_restart_and_daily_record(tmp_path: Path) -> None:
     hist = json.loads(b.daily_path.read_text())
     assert DAY in hist and hist[DAY]["vix_close"] == 15.0 and hist[DAY]["c"] == 25700.0
     assert not again.decision_due(t("15:30"))
+
+
+def test_r125_book_needs_r_125_prices_at_mid_and_never_writes_the_daily_history(tmp_path: Path) -> None:
+    from atlas_lite.paper_vol_buy import R125_CUT, R125_STRATEGY
+
+    probe = mk(tmp_path / "probe")
+    probe.on_frame(now=t("09:30"), feed=feed("09:30"), book=Book(10.0))
+    r0 = probe.last_slot["R"]
+    px = 10.0 * r0 / 1.18  # R = 1.18 at this price: above 1.113, below 1.25
+
+    def r125(sub: str) -> PaperVolBuy:
+        return PaperVolBuy(path=tmp_path / sub / "r125.jsonl", daily_path=seed(tmp_path / sub), strategy=R125_STRATEGY,
+                           r_cut=R125_CUT, use_mid=True, record_daily=False)
+
+    main, sec = mk(tmp_path / "main"), r125("sec")
+    main.on_frame(now=t("09:30"), feed=feed("09:30"), book=Book(px))
+    sec.on_frame(now=t("09:30"), feed=feed("09:30"), book=Book(px))
+    assert main.position is not None and abs(main.last_slot["R"] - 1.18) < 0.01
+    assert sec.position is None and sec.last_slot["cut"] == 1.25 and sec.last_slot["action"].startswith("no trade")
+
+    class Stale:  # last trade far above a fresh bid / ask around 10
+        def get(self, s: str):
+            return {"last_price": 400.0, "bid": 9.5, "ask": 10.5}
+
+    mid, last = r125("mid"), mk(tmp_path / "last")
+    mid.on_frame(now=t("09:30"), feed=feed("09:30"), book=Stale())
+    last.on_frame(now=t("09:30"), feed=feed("09:30"), book=Stale())
+    assert mid.position is not None and mid.position["cost"] == 21.0  # priced at the mid, bought at the asks
+    assert last.position is None  # the last-price book sees a rich straddle
+    before = mid.daily_path.read_text()
+    assert mid.on_frame(now=t("15:29"), feed=feed("15:29"), book=Stale())["reason"] == "exit_1510"
+    mid.on_frame(now=t("15:29", 20), feed=feed("15:29"), book=Stale())  # flat now: the daily step runs
+    assert mid.daily_path.read_text() == before and not mid.decision_due(t("15:30"))
+    assert all(json.loads(x)["strategy"] == R125_STRATEGY for x in mid.path.read_text().splitlines())

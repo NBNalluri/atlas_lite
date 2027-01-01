@@ -121,6 +121,10 @@ from atlas_lite.paper_darvas_st import (
 from atlas_lite.paper_vol_buy import (
     LEDGER_NAME as VOL_BUY_LEDGER,
     NAME as VOL_BUY_NAME,
+    R125_CUT as VOL_BUY_R125_CUT,
+    R125_LEDGER_NAME as VOL_BUY_R125_LEDGER,
+    R125_NAME as VOL_BUY_R125_NAME,
+    R125_STRATEGY as VOL_BUY_R125,
     PaperVolBuy,
     paper_vol_buy_enabled,
 )
@@ -340,7 +344,7 @@ def _num(v: Any) -> float | None:
 
 # Short labels for the chain tags and chart markers (paper books that hold options).
 MARK_LABELS: dict[str, str] = {
-    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
+    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
     "expiry_day_straddle": "Exp-day straddle", "sensex_expiry_day_strangle": "SX exp-day ±0.5%",
     "sensex_expiry_day_straddle": "SX exp-day straddle", "daily_strangle_05": "Daily ±0.5%",
     "daily_premium50": "Daily ₹50", "expiry_afternoon_straddle": "Exp 13:00 straddle",
@@ -598,6 +602,12 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
         "call 4 Dec 2026; research +₹272 / +₹512 a trade 2023-24 / 2025-26, t ≈ 1.2 — a lead)",
         "straddle worth +50% of its cost → sold (bids) · −25% → sold · else 15:10",
     ),
+    "vol_buy_r125": (
+        "same as Vol-buy, but only when the model expects ≥ 1.25× the priced move, with the straddle priced at the bid / "
+        "ask mid · paper only, a comparison (operator's call 1 Jan 2027; research 2023-26: R 1.11-1.25 ≈ ₹0 a trade, "
+        "R 1.25-1.50 +₹449 / +₹360)",
+        "straddle worth +50% of its cost → sold (bids) · −25% → sold · else 15:10",
+    ),
     "size_colour": (
         "every 15 min 10:00–14:30 · option writers' lean (OI added within ±200 pts since 09:20, top / bottom 30% of the "
         "last 20 days) AND a big next hour expected (≥ 34 pts) → 1 lot ATM CE / PE at the ask · paper only (operator's call "
@@ -652,12 +662,12 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
     ),
     "sensex_eve_close_strangle": (
         "SENSEX (Thu expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
-        "· 1 lot · paper only (from 2 Dec 2026; first trade the 9 Dec eve; real BSE prices 2024–26: +₹1,043 / +₹1,201 a week, t 3.2 / 3.3)",
+        "· 50 lots on paper from 1 Jan 2027 (1 lot before) · paper only (from 2 Dec 2026; first trade the 9 Dec eve; real BSE prices 2024–26: +₹1,043 / +₹1,201 a week, t 3.2 / 3.3)",
         "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
     ),
     "nifty_eve_close_strangle": (
         "NIFTY (Tue expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
-        "· 1 lot · paper only, comparison with the SENSEX book (from 1 Jan 2027; failed its NIFTY backtest: +₹125 a week, "
+        "· 50 lots · paper only, comparison with the SENSEX book (from 1 Jan 2027; failed its NIFTY backtest: +₹125 a week, "
         "t 0.3, worst week −₹60k)",
         "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
     ),
@@ -751,6 +761,7 @@ class FeedEngine:
     _paper_supertrend_1m: PaperSupertrend1m | None = field(default=None, repr=False)
     _paper_size_colour: PaperSizeColour | None = field(default=None, repr=False)
     _paper_vol_buy: PaperVolBuy | None = field(default=None, repr=False)
+    _paper_vol_buy_r125: PaperVolBuy | None = field(default=None, repr=False)
     _paper_us_fade: PaperUsFade | None = field(default=None, repr=False)
     _paper_stretch: PaperStretch | None = field(default=None, repr=False)
     _paper_stretch_060: PaperStretch060 | None = field(default=None, repr=False)
@@ -1101,6 +1112,14 @@ class FeedEngine:
                 self._log.info("vol_buy book: paper, size model vs straddle price (%s)", self._paper_vol_buy.model.version)
             except Exception as exc:  # noqa: BLE001 - a missing / bad model file must not stop the engine
                 self._log.warning("vol_buy book not started: %s", exc)
+            try:  # operator's call 1 Jan 2027: R >= 1.25, mid-priced, side by side (reads vol_buy's daily history)
+                self._paper_vol_buy_r125 = PaperVolBuy(
+                    path=self.data_dir / VOL_BUY_R125_LEDGER, daily_path=self.data_dir / "vol_buy_daily.json",
+                    lot_size=self._nifty_option_lot(), strategy=VOL_BUY_R125, name=VOL_BUY_R125_NAME,
+                    r_cut=VOL_BUY_R125_CUT, use_mid=True, record_daily=self._paper_vol_buy is None)
+                self._log.info("vol_buy_r125 book: paper, R >= %.2f, bid/ask mid", VOL_BUY_R125_CUT)
+            except Exception as exc:  # noqa: BLE001
+                self._log.warning("vol_buy_r125 book not started: %s", exc)
         if paper_us_fade_enabled():  # operator's call 28 Nov 2026: paper watch book, never live
             self._paper_us_fade = PaperUsFade(path=self.data_dir / US_FADE_LEDGER, lot_size=self._nifty_option_lot())
         if paper_stretch_enabled():  # operator's call 28 Nov 2026: paper watch book, never live
@@ -1156,7 +1175,7 @@ class FeedEngine:
                     path=self.data_dir / cfg["ledger"], strategy=name, sessions=cfg["sessions"], dist=cfg["dist"],
                     wing_pct=cfg["wing_pct"], stop=cfg["stop"], min_vix=cfg["min_vix"],
                     lot_size=self._index_option_lot(cfg["index"]), name=cfg["name"], retired=cfg.get("retired", False),
-                    **{k: cfg[k] for k in ("entry_at", "entry_closed", "exit_at") if k in cfg},
+                    **{k: cfg[k] for k in ("entry_at", "entry_closed", "exit_at", "lots") if k in cfg},
                     **({"skip_expiries": tuple(cfg["skip_expiries"])} if cfg.get("skip_expiries") else {}),
                 )
                 if cfg.get("kind") == "daily":  # non-expiry days, closed the same day
@@ -1261,6 +1280,8 @@ class FeedEngine:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_size_colour)))
         if self._paper_vol_buy is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_vol_buy)))
+        if self._paper_vol_buy_r125 is not None:
+            self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_vol_buy_r125)))
         if self._paper_us_fade is not None:  # same loop (ATM symbols); the US figure is fetched in its own thread
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_us_fade)))
         if self._paper_stretch is not None:  # same loop and feed (today's 1-minute bars, ATM symbols)
@@ -2395,10 +2416,10 @@ class FeedEngine:
                    self._paper_stretch_060, self._paper_llm_buy_v2, self._paper_llm_buy_v3):
             if g2 is not None and isinstance(g2.position, dict) and g2.position.get("symbol"):
                 out.append((str(g2.position["symbol"]), int(g2.position.get("strike") or 0)))
-        vb = self._paper_vol_buy
-        if vb is not None and vb.position is not None:  # two legs: CE + PE
-            for k in ("ce_symbol", "pe_symbol"):
-                out.append((str(vb.position[k]), int(vb.position.get("strike") or 0)))
+        for vb in (self._paper_vol_buy, self._paper_vol_buy_r125):
+            if vb is not None and vb.position is not None:  # two legs: CE + PE
+                for k in ("ce_symbol", "pe_symbol"):
+                    out.append((str(vb.position[k]), int(vb.position.get("strike") or 0)))
         if self._paper_chain_scalp is not None:  # legs it is still timing keep their quotes if NIFTY moves away
             out.extend((str(tr["symbol"]), int(tr["strike"])) for tr in self._paper_chain_scalp.open)
         return out
@@ -4417,6 +4438,12 @@ class FeedEngine:
             if nb == "nifty" and vp is not None:
                 add_leg("vol_buy", str(vp["ce_symbol"]), int(vp.get("strike") or 0), "CE", "B", _num(vp.get("ce_fill")))
                 add_leg("vol_buy", str(vp["pe_symbol"]), int(vp.get("strike") or 0), "PE", "B", _num(vp.get("pe_fill")))
+        if self._paper_vol_buy_r125 is not None:
+            books[VOL_BUY_R125] = "nifty"
+            vp = self._paper_vol_buy_r125.position
+            if nb == "nifty" and vp is not None:
+                add_leg(VOL_BUY_R125, str(vp["ce_symbol"]), int(vp.get("strike") or 0), "CE", "B", _num(vp.get("ce_fill")))
+                add_leg(VOL_BUY_R125, str(vp["pe_symbol"]), int(vp.get("strike") or 0), "PE", "B", _num(vp.get("pe_fill")))
 
         bars = list(runtime.bar_builder.bars) if runtime and runtime.bar_builder else []
         nifty_at = {str(b.get("t") or "")[11:16]: b.get("c") for b in bars if str(b.get("t") or "").startswith(today)}
@@ -4439,6 +4466,8 @@ class FeedEngine:
             files["size_colour"] = self._paper_size_colour.path
         if self._paper_vol_buy is not None:
             files["vol_buy"] = self._paper_vol_buy.path
+        if self._paper_vol_buy_r125 is not None:
+            files[VOL_BUY_R125] = self._paper_vol_buy_r125.path
         if self._paper_us_fade is not None:
             files["us_fade"] = self._paper_us_fade.path
         if self._paper_stretch is not None:
@@ -4714,6 +4743,12 @@ class FeedEngine:
             if self._paper_vol_buy is not None
             else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "vol_buy",
                   "name": VOL_BUY_NAME}
+        )
+        body[VOL_BUY_R125] = (
+            self._paper_vol_buy_r125.snapshot(self.book)
+            if self._paper_vol_buy_r125 is not None
+            else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": VOL_BUY_R125,
+                  "name": VOL_BUY_R125_NAME}
         )
         body["size_colour"] = (
             self._paper_size_colour.snapshot(self.book)

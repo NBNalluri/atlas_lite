@@ -75,6 +75,7 @@ KNOWN_BOOKS = (
     "supertrend_1m",
     "size_colour",
     "vol_buy",
+    "vol_buy_r125",
     "llm_buy_v3",
     "us_fade",
     "stretch_1400",

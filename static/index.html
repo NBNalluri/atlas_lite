@@ -2518,6 +2518,9 @@
           <article class="book-card" data-src="volBuyLine" data-title="Vol-buy · size model vs straddle price">
             <div class="history-detail book-src" id="volBuyLine">Vol-buy · size model vs straddle price: —</div>
           </article>
+          <article class="book-card" data-src="volBuyR125Line" data-title="Vol-buy R ≥ 1.25 · bid/ask mid (comparison)">
+            <div class="history-detail book-src" id="volBuyR125Line">Vol-buy R ≥ 1.25 · bid/ask mid (comparison): —</div>
+          </article>
           <article class="book-card" data-src="sizeColourLine" data-title="Size + colour · OI writing flow, big hours only">
             <div class="history-detail book-src" id="sizeColourLine">Size + colour · OI writing flow, big hours only: —</div>
           </article>
@@ -7228,10 +7231,10 @@
     });
 
     // Vol-buy (paper only): ATM straddle when the size model expects more movement than the price implies.
-    function renderVolBuy(g) {
-      const line = document.getElementById("volBuyLine");
+    function renderVolBuy(g, id = "volBuyLine", fallback = "Vol-buy · size model vs straddle price") {
+      const line = document.getElementById(id);
       if (!line) return;
-      const name = g.name || "Vol-buy · size model vs straddle price";
+      const name = g.name || fallback;
       if (!g.enabled) {
         line.textContent = `${name} · off (ATLAS_LITE_PAPER_VOL_BUY=0)`;
         return;
@@ -7778,6 +7781,7 @@
         renderSupertrend1m(paper.supertrend_1m || {});
         renderSizeColour(paper.size_colour || {});
         renderVolBuy(paper.vol_buy || {});
+        renderVolBuy(paper.vol_buy_r125 || {}, "volBuyR125Line", "Vol-buy R ≥ 1.25 · bid/ask mid (comparison)");
         renderLlmV3(paper.llm_buy_v3 || {});
         renderModelVote(paper.model_vote_aggr || {}, "modelVoteAggrLine", "Model vote · aggressive (top 20%, no hurdle)",
           "ATLAS_LITE_PAPER_MODEL_VOTE_AGGR");
@@ -8293,7 +8297,7 @@
     // ---- paper positions on the option chain and the chart (display only) ----
     // One selector filters both: "off", "all" or a single book. Kept light: small triangles, P&L only on exits.
     const PAPER_SHORT = {
-      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", size_colour: "SizeCol", vol_buy: "VolBuy", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
+      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
       expiry_day_straddle: "ExpDay", sensex_expiry_day_strangle: "SX", sensex_expiry_day_straddle: "SXstr",
       daily_strangle_05: "D0.5%", daily_premium50: "D₹50", expiry_afternoon_straddle: "Exp13", sensex_eve_close_strangle: "SXeve", nifty_eve_close_strangle: "NFeve",
     };
