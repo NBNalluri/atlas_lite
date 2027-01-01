@@ -58,7 +58,8 @@ LIVE_MARGIN_HEADROOM = 1.10  # funds must cover Kite's basket margin for the two
 
 
 def live_lots() -> int:
-    """Lots for the live trade (paper stays 1 lot). Default 1; set on the host, never above 10."""
+    """Lots for the live trade only (paper size is each book's own "lots", 50 on the eve-close books from 1 Jan 2027).
+    Default 1; set on the host, never above 10."""
     try:
         n = int(os.environ.get(LIVE_LOTS_ENV, "1").strip())
     except ValueError:

@@ -73,6 +73,7 @@ KNOWN_BOOKS = (
     "model_vote_aggr",
     "darvas_st",
     "supertrend_1m",
+    "indicator_vote",
     "size_colour",
     "vol_buy",
     "vol_buy_r125",

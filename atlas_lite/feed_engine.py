@@ -134,6 +134,12 @@ from atlas_lite.paper_size_colour import (
     PaperSizeColour,
     paper_size_colour_enabled,
 )
+from atlas_lite.paper_indicator_vote import (
+    LEDGER_NAME as INDICATOR_VOTE_LEDGER,
+    NAME as INDICATOR_VOTE_NAME,
+    PaperIndicatorVote,
+    paper_indicator_vote_enabled,
+)
 from atlas_lite.paper_supertrend_1m import (
     LEDGER_NAME as SUPERTREND_1M_LEDGER,
     NAME as SUPERTREND_1M_NAME,
@@ -344,7 +350,7 @@ def _num(v: Any) -> float | None:
 
 # Short labels for the chain tags and chart markers (paper books that hold options).
 MARK_LABELS: dict[str, str] = {
-    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
+    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "indicator_vote": "Ind vote", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
     "expiry_day_straddle": "Exp-day straddle", "sensex_expiry_day_strangle": "SX exp-day ±0.5%",
     "sensex_expiry_day_straddle": "SX exp-day straddle", "daily_strangle_05": "Daily ±0.5%",
     "daily_premium50": "Daily ₹50", "expiry_afternoon_straddle": "Exp 13:00 straddle",
@@ -614,6 +620,13 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
         "4 Dec 2026; 2023-24 replay ≈ 2 trades a day, −₹44 a trade; logs every OI reading for the out-of-sample test)",
         "sold at the bid 60 min after the buy · square-off 15:10 · one at a time, no daily cap",
     ),
+    "indicator_vote": (
+        "8 indicators vote on 5-min NIFTY bars (Supertrend, MACD, RSI, EMA9/21, day's open, ADX, opening range, "
+        "yesterday's high/low) · a fresh 6+ of 8 at a 5-min close 09:30–14:30 buys 50 lots ATM CE / PE at the ask · paper "
+        "only (operator's call 1 Jan 2027; backtest 1 lot −₹101 / −₹60 a trade 2023-24 / 2025-26, built to watch)",
+        "stop −20 option pts; at each +30 the stop locks 15 below it and the target moves up 30 (trailing target) · "
+        "square-off 15:14 · one at a time",
+    ),
     "supertrend_1m": (
         "Supertrend(7, 3) on 1-min candles, all day · each flip: sell the held option, buy 1 lot ATM CE (up) / PE (down) "
         "at the ask · paper only (operator's call 3 Dec 2026; backtest ≈ −₹2,000 a day, 10–12 trades a day, built to watch)",
@@ -663,13 +676,16 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
     "sensex_eve_close_strangle": (
         "SENSEX (Thu expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
         "· 50 lots on paper from 1 Jan 2027 (1 lot before) · paper only (from 2 Dec 2026; first trade the 9 Dec eve; real BSE prices 2024–26: +₹1,043 / +₹1,201 a week, t 3.2 / 3.3)",
-        "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
+        "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk · paper fills "
+        "the full 50 lots at the top-of-book bid / ask (optimistic); 50-lot gap stress: 2% ≈ −₹9 lakh, 5% ≈ −₹28 lakh, "
+        "worst backtest week −₹7.3 lakh · the live trade keeps its own size (live lots, default 1)",
     ),
     "nifty_eve_close_strangle": (
         "NIFTY (Tue expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
         "· 50 lots · paper only, comparison with the SENSEX book (from 1 Jan 2027; failed its NIFTY backtest: +₹125 a week, "
-        "t 0.3, worst week −₹60k)",
-        "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
+        "t 0.3, worst week −₹60k a lot)",
+        "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk · paper fills "
+        "the full 50 lots at the top-of-book bid / ask (optimistic); worst backtest week ≈ −₹30 lakh at 50 lots · never live",
     ),
     "sensex_expiry_day_strangle": (
         "SENSEX (Thu expiry) · 09:16 on expiry day · sell CE/PE nearest F ± 0.5% · no wings · 1 lot",
@@ -759,6 +775,7 @@ class FeedEngine:
     _paper_model_vote_aggr: PaperModelVote | None = field(default=None, repr=False)
     _paper_darvas_st: PaperDarvasST | None = field(default=None, repr=False)
     _paper_supertrend_1m: PaperSupertrend1m | None = field(default=None, repr=False)
+    _paper_indicator_vote: PaperIndicatorVote | None = field(default=None, repr=False)
     _paper_size_colour: PaperSizeColour | None = field(default=None, repr=False)
     _paper_vol_buy: PaperVolBuy | None = field(default=None, repr=False)
     _paper_vol_buy_r125: PaperVolBuy | None = field(default=None, repr=False)
@@ -1102,6 +1119,10 @@ class FeedEngine:
             self._paper_supertrend_1m = PaperSupertrend1m(path=self.data_dir / SUPERTREND_1M_LEDGER,
                                                           lot_size=self._nifty_option_lot())
             self._log.info("supertrend_1m book: paper, Supertrend(7, 3) 1-min stop-and-reverse")
+        if paper_indicator_vote_enabled():  # operator's call 1 Jan 2027: paper only, 50 lots, expected to lose
+            self._paper_indicator_vote = PaperIndicatorVote(path=self.data_dir / INDICATOR_VOTE_LEDGER,
+                                                            lot_size=self._nifty_option_lot())
+            self._log.info("indicator_vote book: paper, 8-indicator vote, trailing SL + target, 50 lots")
         if paper_size_colour_enabled():  # operator's call 4 Dec 2026: paper only, OI colour + size forecast
             self._paper_size_colour = PaperSizeColour(path=self.data_dir / SIZE_COLOUR_LEDGER,
                                                       lot_size=self._nifty_option_lot())
@@ -1276,6 +1297,8 @@ class FeedEngine:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_darvas_st)))
         if self._paper_supertrend_1m is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_supertrend_1m)))
+        if self._paper_indicator_vote is not None:
+            self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_indicator_vote)))
         if self._paper_size_colour is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_size_colour)))
         if self._paper_vol_buy is not None:
@@ -2411,7 +2434,7 @@ class FeedEngine:
         if llm is not None and llm.position is not None:
             out.append((llm.position.symbol, int(llm.position.strike or 0)))
         for g2 in (self._paper_g2t10, self._paper_model_vote, self._paper_model_vote_aggr, self._paper_darvas_st,
-                   self._paper_supertrend_1m, self._paper_size_colour,
+                   self._paper_supertrend_1m, self._paper_indicator_vote, self._paper_size_colour,
                    self._paper_us_fade, self._paper_stretch,
                    self._paper_stretch_060, self._paper_llm_buy_v2, self._paper_llm_buy_v3):
             if g2 is not None and isinstance(g2.position, dict) and g2.position.get("symbol"):
@@ -3822,6 +3845,8 @@ class FeedEngine:
                     day_prefix = now.strftime("%Y-%m-%d")
                     feed = {**feed, "bars_today": [b for b in nb.bar_builder.bars[-400:]
                                                    if str(b.get("t") or "").startswith(day_prefix)]}
+                    if getattr(book, "wants_recent_bars", False):  # indicator vote: yesterday + today for warm-up
+                        feed["bars_recent"] = list(nb.bar_builder.bars[-800:])
                     if getattr(book, "wants_prev_day", False):  # LLM Buy V2: yesterday's open/high/low/close
                         prev_day = prev_day_ohlc(list(nb.bar_builder.bars), day_prefix)
                         if prev_day:
@@ -4421,7 +4446,8 @@ class FeedEngine:
                 add_leg("llm_buyer", pos.symbol, pos.strike, pos.leg.upper(), "B", pos.fill)
         for key, g2 in (("g2t10", self._paper_g2t10), ("model_vote", self._paper_model_vote),
                         ("model_vote_aggr", self._paper_model_vote_aggr), ("darvas_st", self._paper_darvas_st),
-                        ("supertrend_1m", self._paper_supertrend_1m), ("size_colour", self._paper_size_colour),
+                        ("supertrend_1m", self._paper_supertrend_1m), ("indicator_vote", self._paper_indicator_vote),
+                        ("size_colour", self._paper_size_colour),
                         ("us_fade", self._paper_us_fade), ("stretch_1400", self._paper_stretch),
                         ("stretch_060_1510", self._paper_stretch_060), ("llm_buy_v2", self._paper_llm_buy_v2),
                         ("llm_buy_v3", self._paper_llm_buy_v3)):
@@ -4462,6 +4488,8 @@ class FeedEngine:
             files["darvas_st"] = self._paper_darvas_st.path
         if self._paper_supertrend_1m is not None:
             files["supertrend_1m"] = self._paper_supertrend_1m.path
+        if self._paper_indicator_vote is not None:
+            files["indicator_vote"] = self._paper_indicator_vote.path
         if self._paper_size_colour is not None:
             files["size_colour"] = self._paper_size_colour.path
         if self._paper_vol_buy is not None:
@@ -4761,6 +4789,12 @@ class FeedEngine:
             if self._paper_supertrend_1m is not None
             else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "supertrend_1m",
                   "name": SUPERTREND_1M_NAME}
+        )
+        body["indicator_vote"] = (
+            self._paper_indicator_vote.snapshot(self.book)
+            if self._paper_indicator_vote is not None
+            else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "indicator_vote",
+                  "name": INDICATOR_VOTE_NAME}
         )
         body["darvas_st"] = (
             self._paper_darvas_st.snapshot(self.book)
