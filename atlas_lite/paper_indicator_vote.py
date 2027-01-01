@@ -248,7 +248,7 @@ class PaperIndicatorVote(PaperG2T10):
                            "strike": strike, "qty": qty, "lots": self.lots, "fill": round(px, 2),
                            "entry": round(px, 2), "side": "long", "nifty": v["nifty"], "votes": v["votes"],
                            "stop": round(px - self.stop_pts, 2), "target": round(px + self.target_step, 2),
-                           "reason": f"indicator vote {v['sum']:+d} of 8 on the {v['bar']} 5-min bar"})
+                           "reason": v.get("why") or f"indicator vote {v['sum']:+d} of 8 on the {v['bar']} 5-min bar"})
         if ev is None:
             return None
         self.trades += 1

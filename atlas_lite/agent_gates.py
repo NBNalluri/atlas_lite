@@ -75,6 +75,7 @@ KNOWN_BOOKS = (
     "supertrend_1m",
     "indicator_vote",
     "momentum_scalp",
+    "momentum_scalp_aggr",
     "size_colour",
     "vol_buy",
     "vol_buy_r125",

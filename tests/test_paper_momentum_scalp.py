@@ -85,3 +85,15 @@ def test_trailing_target_then_stop_and_time_stop(tmp_path: Path) -> None:
     bk.bid[CE] = ev2["fill"] - 2
     out2 = c.on_tick(now=at("10:31:20"), spot=25350.0, pressure=1.5, minute_feed=minute_feed(True), book=bk)
     assert out2["reason"] == "time_stop"
+
+
+def test_aggressive_copy_takes_smaller_moves_and_any_lean(tmp_path: Path) -> None:
+    from atlas_lite.paper_momentum_scalp import AGGR_MOVE_PTS, AGGR_PRESSURE
+    bk = Book()
+    normal = PaperMomentumScalp(path=tmp_path / "n.jsonl", lot_size=65)
+    assert run_up(normal, bk, pressure=1.05, move=9.0) is None
+    aggr = PaperMomentumScalp(path=tmp_path / "g.jsonl", lot_size=65, strategy="momentum_scalp_aggr",
+                              move_pts=AGGR_MOVE_PTS, pressure_min=AGGR_PRESSURE)
+    ev = run_up(aggr, bk, pressure=1.05, move=9.0)
+    assert ev and ev["leg"] == "ce" and ev["qty"] == 3250 and ev["strategy"] == "momentum_scalp_aggr"
+    assert "9.0 pts" in ev["reason"]

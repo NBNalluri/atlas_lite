@@ -34,6 +34,12 @@ NAME = "Momentum scalper · +10 / −5 trailing · 50 lots"
 MOVE_PTS, WINDOW_S, PRESSURE = 12.0, 60, 1.2
 FIRST_ENTRY, LAST_ENTRY, EXIT_AT = "09:20", "14:45", "15:14"
 HOLD_S = 1800
+# Aggressive copy (operator's call 1 Jan 2027, "make it more aggressive"): more trades, same exits. Tick test (+10 / -5,
+# no trail): 8 pts / 60 s + pressure 1.2 -> 11 a day, -Rs 68 a lot a trade; without pressure 43 a day, -Rs 79.
+AGGR_STRATEGY = "momentum_scalp_aggr"
+AGGR_LEDGER_NAME = "paper_momentum_scalp_aggr.jsonl"
+AGGR_NAME = "Momentum scalper · aggressive (8 pts / 60 s) · 50 lots"
+AGGR_MOVE_PTS, AGGR_PRESSURE = 8.0, 1.0
 
 
 def paper_momentum_scalp_enabled() -> bool:
@@ -63,6 +69,8 @@ class PaperMomentumScalp(PaperIndicatorVote):
     trend: int = 0
     trend_minute: str = ""
     last_signal: dict[str, Any] | None = None
+    move_pts: float = MOVE_PTS
+    pressure_min: float = PRESSURE
 
     def on_tick(self, *, now: datetime, spot: float | None, pressure: float | None, minute_feed: dict[str, Any],
                 book: QuoteSource) -> dict[str, Any] | None:
@@ -103,7 +111,7 @@ class PaperMomentumScalp(PaperIndicatorVote):
         if not old or self.spots[0][0] > ts - WINDOW_S - 5:
             return None  # not 60 s of spot yet
         move = float(spot) - old[-1]
-        side = 1 if (self.trend > 0 and move >= MOVE_PTS) else -1 if (self.trend < 0 and -move >= MOVE_PTS) else 0
+        side = 1 if (self.trend > 0 and move >= self.move_pts) else -1 if (self.trend < 0 and -move >= self.move_pts) else 0
         if not side:
             return None
         self.last_signal = {"at": now.strftime("%H:%M:%S"), "side": side, "move": round(move, 2),
@@ -111,17 +119,15 @@ class PaperMomentumScalp(PaperIndicatorVote):
         if pressure is None:
             self.last_reject = "no order-book pressure (future's buy / sell quantity missing)"
             return None
-        if (side > 0 and pressure < PRESSURE) or (side < 0 and pressure > 1 / PRESSURE):
+        if (side > 0 and pressure < self.pressure_min) or (side < 0 and pressure > 1 / self.pressure_min):
             self.last_reject = f"pressure {pressure:.2f} against the move"
             return None
         leg = "ce" if side > 0 else "pe"
         v = {"nifty": round(float(spot), 2), "votes": {"ema_trend": self.trend, "move_60s": round(move, 2),
                                                         "pressure": round(pressure, 3)},
-             "sum": side, "bar": hm}
+             "sum": side, "bar": hm,
+             "why": f"NIFTY {move:+.1f} pts in {WINDOW_S}s with the EMA9/21 trend, future buy/sell qty {pressure:.2f}"}
         ev = self._buy(now, minute_feed, book, leg, v)
-        if ev is not None:
-            ev["reason"] = (f"NIFTY {move:+.1f} pts in {WINDOW_S}s with the EMA9/21 trend, future buy/sell qty "
-                            f"{pressure:.2f}")
         return ev
 
     def on_frame(self, *, now: datetime, feed: dict[str, Any], book: QuoteSource) -> dict[str, Any] | None:
@@ -132,9 +138,11 @@ class PaperMomentumScalp(PaperIndicatorVote):
         snap.pop("last_vote", None)
         snap["trend"] = {1: "UP", -1: "DOWN"}.get(self.trend, "—")
         snap["last_signal"] = self.last_signal
-        snap["window"] = (f"every second {FIRST_ENTRY}-{LAST_ENTRY}: NIFTY ≥ {MOVE_PTS:g} pts in {WINDOW_S}s with the "
-                          f"EMA9/21 trend and the future's buy/sell qty ≥ {PRESSURE:g} (≤ {1 / PRESSURE:.2f} down) → "
+        snap["window"] = (f"every second {FIRST_ENTRY}-{LAST_ENTRY}: NIFTY ≥ {self.move_pts:g} pts in {WINDOW_S}s with the "
+                          f"EMA9/21 trend and the future's buy/sell qty ≥ {self.pressure_min:g} (≤ {1 / self.pressure_min:.2f} "
+                          f"down) → "
                           f"{self.lots} lots ATM CE / PE at the ask · stop −{self.stop_pts:g}; at each "
                           f"+{self.target_step:g} the stop locks {self.lock_pts:g} below, target +{self.target_step:g} "
-                          f"more · time stop {HOLD_S // 60} min · square-off {EXIT_AT} · tick test (1 lot) −₹43 a trade")
+                          f"more · time stop {HOLD_S // 60} min · square-off {EXIT_AT} · tick test (1 lot) "
+                          + ("−₹43 a trade" if self.move_pts >= MOVE_PTS else "−₹68 to −₹79 a trade"))
         return snap
