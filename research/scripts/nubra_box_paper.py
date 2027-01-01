@@ -17,7 +17,8 @@ reaches --thr starts an episode (logged once until it falls back below); its net
   age_ms    : receive time - newest leg's exchange timestamp (how late the feed shows it)
 Output: data/nubra/boxpaper/box-<day>.jsonl (signals) and box-<day>.health.jsonl (one line a minute: updates,
 median age), report with --report.
-Paper book (live runs only): every signal is paper-filled 1 s later at the quotes then showing and written to the
+Paper book (live runs only): the best new signal of a chain (at most one a chain every FILL_GAP s, and each
+structure at most once a day) is paper-filled 1 s later at the quotes then showing and written to the
 atlas_lite ledger data/paper_arb_box.jsonl (book arb_box: open + close at the fill, P&L = the net locked in for
 expiry; 'skip' when a leg's quote was gone). The app shows it in Paper books and the Trades tab.
 
@@ -144,6 +145,13 @@ def entry_exit(kind, k1, k2, px):
     return -(px[0] + px[1] - px[2]), -k1  # reversal: gets F + P - C, pays K
 
 
+def symbol(rec) -> str:
+    """Ledger symbol of a signal, e.g. 'NIFTY monthly 25550 conversion'; also the one-fill-a-day key."""
+    k1, k2 = rec["k1"], rec["k2"]
+    what = f"{k1:.0f}/{k2:.0f} {rec['kind']}" if k2 is not None else f"{k1:.0f} {rec['kind']}"
+    return f"{rec['chain']} {what}"
+
+
 class Logger:
     def __init__(self, chains, thr, path: Path, ledger: Path | None = None):
         self.chains, self.thr, self.path, self.ledger = chains, thr, path, ledger
@@ -151,6 +159,18 @@ class Logger:
         self.pending: list = []  # [record, due checks]
         self.n_signals = 0
         self.last_fill: dict = {}  # chain name -> ns of its last paper-fill signal
+        # one paper fill per structure (chain + kind + strikes) a day: a flickering leg quote ends and restarts the
+        # episode, and refilling it booked the same arbitrage again (30 Dec: 52 fills, 20 distinct, 25550 conv x14)
+        self.filled: set = set()
+        if ledger is not None and ledger.exists():  # restarts keep today's fills
+            today = datetime.now(IST).strftime("%Y-%m-%d")
+            for line in open(ledger):
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if r.get("day") == today and r.get("event") in ("open", "skip"):
+                    self.filled.add(r.get("symbol"))
 
     def tick(self, now_ns):
         cur = {}
@@ -195,20 +215,22 @@ class Logger:
             self.active.pop(cid)
         best = {}
         for rec in new:
+            if symbol(rec) in self.filled:
+                continue
             if rec["net0"] > best.get(rec["chain"], {"net0": -np.inf})["net0"]:
                 best[rec["chain"]] = rec
         for name, rec in best.items():
             if now_ns - self.last_fill.get(name, 0) >= FILL_GAP * 1e9:
                 rec["_fill"] = rec["paper"] = True
                 self.last_fill[name] = now_ns
+                self.filled.add(symbol(rec))
 
     def paper_fill(self, rec, v, now_ns):
         """atlas_lite paper ledger: open + close at the fill (held to expiry, so the P&L is fixed at the fill)."""
         t = datetime.fromtimestamp(now_ns / 1e9, IST)
         k1, k2 = rec["k1"], rec["k2"]
-        what = f"{k1:.0f}/{k2:.0f} {rec['kind']}" if k2 is not None else f"{k1:.0f} {rec['kind']}"
         base = {"ts": t.isoformat(), "day": t.strftime("%Y-%m-%d"), "strategy": "arb_box", "book": "arb_box",
-                "symbol": f"{rec['chain']} {what}", "live_orders": False, "signal_at": rec["t"],
+                "symbol": symbol(rec), "live_orders": False, "signal_at": rec["t"],
                 "signal_net": rec["net0"], "lots_offered": rec["lots"], "leg_spread_ms": rec["spread_ms"]}
         if v is None:
             rows = [{**base, "event": "skip", "reason": f"signal +Rs {rec['net0']:.0f} at {rec['t']}; "

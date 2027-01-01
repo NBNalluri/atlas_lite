@@ -345,6 +345,7 @@ MARK_LABELS: dict[str, str] = {
     "sensex_expiry_day_straddle": "SX exp-day straddle", "daily_strangle_05": "Daily ±0.5%",
     "daily_premium50": "Daily ₹50", "expiry_afternoon_straddle": "Exp 13:00 straddle",
     "sensex_eve_close_strangle": "SX eve 15:25 ±0.5%",
+    "nifty_eve_close_strangle": "NF eve 15:25 ±0.5%",
 }
 MARK_EVENTS = frozenset({"open", "close", "partial_close", "leg_stop"})
 _MARKS_LOCK = threading.Lock()  # /api/paper/marks runs in worker threads: one ledger reader at a time
@@ -652,6 +653,12 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
     "sensex_eve_close_strangle": (
         "SENSEX (Thu expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
         "· 1 lot · paper only (from 2 Dec 2026; first trade the 9 Dec eve; real BSE prices 2024–26: +₹1,043 / +₹1,201 a week, t 3.2 / 3.3)",
+        "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
+    ),
+    "nifty_eve_close_strangle": (
+        "NIFTY (Tue expiry) · 15:25–15:29 the session before expiry · sell CE/PE nearest F ± 0.5% at the bids · no wings "
+        "· 1 lot · paper only, comparison with the SENSEX book (from 1 Jan 2027; failed its NIFTY backtest: +₹125 a week, "
+        "t 0.3, worst week −₹60k)",
         "held overnight · per-leg stop at +50% · else close 15:14 on expiry day · an overnight gap is the risk",
     ),
     "sensex_expiry_day_strangle": (

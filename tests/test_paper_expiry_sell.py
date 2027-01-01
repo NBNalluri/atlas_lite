@@ -446,6 +446,23 @@ def test_sensex_eve_close_strangle_sells_at_1525_holds_overnight_and_closes_at_1
     assert close and close["event"] == "close" and close["reason"] == "expiry"
 
 
+def test_nifty_eve_close_strangle_is_the_sensex_rule_on_nifty(tmp_path: Path) -> None:
+    from atlas_lite.paper_expiry_sell import BOOKS, LIVE_BOOK
+
+    nf, sx = BOOKS["nifty_eve_close_strangle"], BOOKS["sensex_eve_close_strangle"]
+    assert nf["index"] == "nifty" and LIVE_BOOK == "sensex_eve_close_strangle"  # paper only, never the live book
+    assert {k: v for k, v in nf.items() if k not in ("index", "ledger", "name")} == \
+        {k: v for k, v in sx.items() if k not in ("index", "ledger", "name")}
+    b = PaperExpirySell(path=tmp_path / "nfe.jsonl", strategy="nifty_eve_close_strangle", sessions=nf["sessions"],
+                        dist=nf["dist"], wing_pct=nf["wing_pct"], stop=nf["stop"], min_vix=nf["min_vix"], lot_size=65,
+                        entry_at=nf["entry_at"], entry_closed=nf["entry_closed"], exit_at=nf["exit_at"])
+    assert frame(b, t(EVE, "15:24"), chain()) is None
+    ev = frame(b, t(EVE, "15:25"), chain(), vix=None)
+    assert ev and ev["event"] == "open" and ev["qty"] == 65
+    close = frame(b, t("2026-11-03", "15:14"), chain())
+    assert close and close["event"] == "close" and close["reason"] == "expiry"
+
+
 def test_sensex_eve_close_strangle_entry_window_and_event_night_skip(tmp_path: Path) -> None:
     late = sensex_eve(tmp_path / "late")
     assert frame(late, t(EVE, "15:29"), chain()) is None  # window 15:25-15:29 closed

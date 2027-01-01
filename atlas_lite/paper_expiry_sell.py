@@ -132,6 +132,15 @@ BOOKS: dict[str, dict[str, Any]] = {
                                   "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
                                   "skip_expiries": (),
                                   "name": "SENSEX eve-close strangle ±0.5% (15:25)"},
+    # 1 Jan 2027 (operator's call: "let both books run"): the SENSEX rule above on NIFTY, as a paper COMPARISON. It
+    # failed its backtests on NIFTY: real 1-minute prices Aug 2023 - Jul 2026 +Rs 125 a week (t 0.3), worst week -Rs 60k
+    # (scratchpad eve_intraday.py); daily closes 2024-26 +Rs 450 a week (t 1.1). The NIFTY book that passed is the
+    # +-1% eve strangle above. Never live on this evidence.
+    "nifty_eve_close_strangle": {"index": "nifty", "ledger": "paper_nifty_eve_close_strangle.jsonl", "sessions": 1,
+                                 "dist": 0.005, "wing_pct": None, "stop": 0.5, "min_vix": None,
+                                 "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
+                                 "skip_expiries": (),
+                                 "name": "NIFTY eve-close strangle ±0.5% (15:25, comparison)"},
 }
 
 
