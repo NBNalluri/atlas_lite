@@ -88,6 +88,7 @@ KNOWN_BOOKS = (
     "momentum_scalp",
     "momentum_scalp_aggr",
     "turn_of_month",
+    "open_straddle_fade",
     "size_colour",
     "vol_buy",
     "vol_buy_r125",

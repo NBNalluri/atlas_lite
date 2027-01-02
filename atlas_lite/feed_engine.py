@@ -151,6 +151,12 @@ from atlas_lite.paper_momentum_scalp import (
     PaperMomentumScalp,
     paper_momentum_scalp_enabled,
 )
+from atlas_lite.paper_open_straddle import (
+    LEDGER_NAME as OPEN_STRADDLE_LEDGER,
+    NAME as OPEN_STRADDLE_NAME,
+    PaperOpenStraddle,
+    paper_open_straddle_enabled,
+)
 from atlas_lite.paper_turn_of_month import (
     LEDGER_NAME as TURN_OF_MONTH_LEDGER,
     NAME as TURN_OF_MONTH_NAME,
@@ -367,7 +373,7 @@ def _num(v: Any) -> float | None:
 
 # Short labels for the chain tags and chart markers (paper books that hold options).
 MARK_LABELS: dict[str, str] = {
-    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "indicator_vote": "Ind vote", "momentum_scalp": "Scalper", "momentum_scalp_aggr": "Scalper+", "turn_of_month": "Turn of month", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
+    "llm_buyer": "LLM", "g2t10": "G2T10", "model_vote": "Vote", "model_vote_aggr": "Vote+", "darvas_st": "Darvas+ST", "supertrend_1m": "ST 1m", "indicator_vote": "Ind vote", "momentum_scalp": "Scalper", "momentum_scalp_aggr": "Scalper+", "turn_of_month": "Turn of month", "open_straddle_fade": "Open straddle fade", "size_colour": "Size+colour", "vol_buy": "Vol-buy", "vol_buy_r125": "Vol-buy R1.25", "us_fade": "US-fade", "stretch_1400": "14:00 stretch", "stretch_060_1510": "Stretch 0.6%", "llm_buy_v2": "LLM V2", "llm_buy_v3": "LLM V3", "expiry_eve_strangle_1pct": "Eve ±1%", "expiry_eve_strangle": "Eve ±0.5%",
     "expiry_day_straddle": "Exp-day straddle", "sensex_expiry_day_strangle": "SX exp-day ±0.5%",
     "sensex_expiry_day_straddle": "SX exp-day straddle", "daily_strangle_05": "Daily ±0.5%",
     "daily_premium50": "Daily ₹50", "expiry_afternoon_straddle": "Exp 13:00 straddle",
@@ -657,6 +663,12 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
         "with momentum_scalp; tick test 1 lot ≈ −₹79 a trade, ~43 a day)",
         "same exits: stop −5; at each +10 the stop locks 5 below, target +10 more · time stop 30 min · square-off 15:14",
     ),
+    "open_straddle_fade": (
+        "09:15:15–09:15:45 every trading day · SELL 50 lots of the NIFTY ATM CE + PE at the bids · paper only (operator's "
+        "call 2 Jan 2027; tick test 30 days: the straddle loses ~7 pts in the first 5 min, +₹237 a lot a trade, t 1.55 — a lead)",
+        "bought back at the asks at 09:20 · no stop (an opening jump of 1–2% costs far more than the ~7 pts aimed for) · "
+        "one a day",
+    ),
     "turn_of_month": (
         "15:25–15:29 on the month's second-last NSE trading day · long 1 lot NIFTY (index as a futures proxy) · paper only "
         "(operator's call 2 Jan 2027; NIFTY 1995-2026: strong before 2013, since then +0.36% a month net, t 2.3, mostly drift)",
@@ -814,6 +826,7 @@ class FeedEngine:
     _paper_momentum_scalp: PaperMomentumScalp | None = field(default=None, repr=False)
     _paper_momentum_scalp_aggr: PaperMomentumScalp | None = field(default=None, repr=False)
     _paper_turn_of_month: PaperTurnOfMonth | None = field(default=None, repr=False)
+    _paper_open_straddle: PaperOpenStraddle | None = field(default=None, repr=False)
     _paper_size_colour: PaperSizeColour | None = field(default=None, repr=False)
     _paper_vol_buy: PaperVolBuy | None = field(default=None, repr=False)
     _paper_vol_buy_r125: PaperVolBuy | None = field(default=None, repr=False)
@@ -1169,6 +1182,10 @@ class FeedEngine:
             self._paper_turn_of_month = PaperTurnOfMonth(path=self.data_dir / TURN_OF_MONTH_LEDGER,
                                                          lot_size=self._nifty_option_lot())
             self._log.info("turn_of_month book: paper, long NIFTY day -2 -> +3")
+        if paper_open_straddle_enabled():  # operator's call 2 Jan 2027: paper only, 50 lots, sell 09:15:15 -> 09:20
+            self._paper_open_straddle = PaperOpenStraddle(path=self.data_dir / OPEN_STRADDLE_LEDGER,
+                                                          lot_size=self._nifty_option_lot())
+            self._log.info("open_straddle_fade book: paper, sell NIFTY ATM straddle 09:15:15 -> 09:20, 50 lots")
         if paper_momentum_scalp_enabled():
             self._paper_momentum_scalp_aggr = PaperMomentumScalp(
                 path=self.data_dir / MOMENTUM_SCALP_AGGR_LEDGER, lot_size=self._nifty_option_lot(),
@@ -1356,6 +1373,8 @@ class FeedEngine:
             self._tasks.append(asyncio.create_task(self._paper_momentum_scalp_loop(self._paper_momentum_scalp_aggr)))
         if self._paper_turn_of_month is not None:
             self._tasks.append(asyncio.create_task(self._paper_turn_of_month_loop(self._paper_turn_of_month)))
+        if self._paper_open_straddle is not None:
+            self._tasks.append(asyncio.create_task(self._paper_open_straddle_loop(self._paper_open_straddle)))
         if self._paper_size_colour is not None:
             self._tasks.append(asyncio.create_task(self._paper_g2t10_loop(self._paper_size_colour)))
         if self._paper_vol_buy is not None:
@@ -2502,6 +2521,10 @@ class FeedEngine:
             if vb is not None and vb.position is not None:  # two legs: CE + PE
                 for k in ("ce_symbol", "pe_symbol"):
                     out.append((str(vb.position[k]), int(vb.position.get("strike") or 0)))
+        osb = self._paper_open_straddle
+        if osb is not None and osb.position is not None:  # short straddle: keep both legs quoted to the 09:20 buy-back
+            for k in ("ce_symbol", "pe_symbol"):
+                out.append((str(osb.position[k]), int(osb.position.get("strike") or 0)))
         if self._paper_chain_scalp is not None:  # legs it is still timing keep their quotes if NIFTY moves away
             out.extend((str(tr["symbol"]), int(tr["strike"])) for tr in self._paper_chain_scalp.open)
         return out
@@ -3964,6 +3987,34 @@ class FeedEngine:
                 self._log.warning("momentum_scalp book failed: %s", exc)
                 await asyncio.sleep(1.0)
 
+    async def _paper_open_straddle_loop(self, book: PaperOpenStraddle) -> None:
+        """Opening straddle fade: every second 09:15:00-09:26 with NIFTY spot, the ATM strike / CE symbol and the quote
+        book (sell 09:15:15-09:15:45, buy back 09:20). Paper only."""
+        while True:
+            try:
+                now = datetime.now(IST)
+                hms = now.strftime("%H:%M:%S")
+                if (now.weekday() >= 5 and book.position is None) or not ("09:15:00" <= hms <= "09:26:00"):
+                    await asyncio.sleep(1.0 if "09:14:30" <= hms <= "09:26:00" else 20.0)
+                    continue
+                nb = self.notebooks.get("nifty")
+                if nb is None:
+                    await asyncio.sleep(1.0)
+                    continue
+                atm = nb.atm.strike if nb.atm else None
+                ce = nb.atm.ce_symbol if nb.atm else None
+                if book.position is None and self._agent_gates and not self._agent_gates.entries_allowed(book.strategy, now):
+                    book.last_reject = "gate_paused"
+                else:
+                    await asyncio.to_thread(book.on_tick, now=now, spot=self._spot(nb), atm=atm, ce_symbol=ce,
+                                            book=self.book)
+                await asyncio.sleep(1.0)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self._log.warning("open_straddle_fade book failed: %s", exc)
+                await asyncio.sleep(1.0)
+
     async def _paper_turn_of_month_loop(self, book: PaperTurnOfMonth) -> None:
         """Turn of the month: every 5 s in market hours with NIFTY spot (entry / exit windows 15:25-15:29). Paper only."""
         while True:
@@ -4583,6 +4634,12 @@ class FeedEngine:
             if nb == "nifty" and isinstance(gp, dict) and gp.get("symbol"):
                 add_leg(key, str(gp["symbol"]), int(gp.get("strike") or 0), str(gp.get("leg") or "")[-2:].upper(),
                         "B", _num(gp.get("fill")))
+        if self._paper_open_straddle is not None:
+            books["open_straddle_fade"] = "nifty"
+            op = self._paper_open_straddle.position
+            if nb == "nifty" and op is not None:
+                add_leg("open_straddle_fade", str(op["ce_symbol"]), int(op.get("strike") or 0), "CE", "S", _num(op.get("ce_fill")))
+                add_leg("open_straddle_fade", str(op["pe_symbol"]), int(op.get("strike") or 0), "PE", "S", _num(op.get("pe_fill")))
         if self._paper_vol_buy is not None:
             books["vol_buy"] = "nifty"
             vp = self._paper_vol_buy.position
@@ -4621,6 +4678,8 @@ class FeedEngine:
             files["momentum_scalp_aggr"] = self._paper_momentum_scalp_aggr.path
         if self._paper_turn_of_month is not None:
             files["turn_of_month"] = self._paper_turn_of_month.path
+        if self._paper_open_straddle is not None:
+            files["open_straddle_fade"] = self._paper_open_straddle.path
         if self._paper_size_colour is not None:
             files["size_colour"] = self._paper_size_colour.path
         if self._paper_vol_buy is not None:
@@ -4938,6 +4997,12 @@ class FeedEngine:
             if self._paper_momentum_scalp_aggr is not None
             else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "momentum_scalp_aggr",
                   "name": MOMENTUM_SCALP_AGGR_NAME}
+        )
+        body["open_straddle_fade"] = (
+            self._paper_open_straddle.snapshot(self.book)
+            if self._paper_open_straddle is not None
+            else {"ok": True, "mode": "paper", "enabled": False, "live_orders": False, "book": "open_straddle_fade",
+                  "name": OPEN_STRADDLE_NAME}
         )
         body["turn_of_month"] = (
             self._paper_turn_of_month.snapshot()

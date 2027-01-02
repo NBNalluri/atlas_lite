@@ -2536,6 +2536,9 @@
           <article class="book-card" data-src="momentumScalpAggrLine" data-title="Momentum scalper · aggressive (8 pts / 60 s, no order-book check) · 1 lot">
             <div class="history-detail book-src" id="momentumScalpAggrLine">Momentum scalper · aggressive (8 pts / 60 s, no order-book check) · 1 lot: —</div>
           </article>
+          <article class="book-card" data-src="openStraddleLine" data-title="Opening straddle fade · sell ATM 09:15:15 → buy back 09:20 · 50 lots">
+            <div class="history-detail book-src" id="openStraddleLine">Opening straddle fade · sell ATM 09:15:15 → buy back 09:20 · 50 lots: —</div>
+          </article>
           <article class="book-card" data-src="turnOfMonthLine" data-title="Turn of the month · long NIFTY day −2 → +3 · 1 lot">
             <div class="history-detail book-src" id="turnOfMonthLine">Turn of the month · long NIFTY day −2 → +3 · 1 lot: —</div>
           </article>
@@ -7344,6 +7347,24 @@
         + (g.last_reject && !p ? ` · ${g.last_reject}` : "");
     }
 
+    // Opening straddle fade (paper only): sell the NIFTY ATM straddle 09:15:15, buy it back 09:20, 50 lots.
+    function renderOpenStraddle(g) {
+      const line = document.getElementById("openStraddleLine");
+      if (!line) return;
+      const name = g.name || "Opening straddle fade · sell ATM 09:15:15 → buy back 09:20 · 50 lots";
+      if (!g.enabled) {
+        line.textContent = `${name} · off (ATLAS_LITE_PAPER_OPEN_STRADDLE=0)`;
+        return;
+      }
+      const p = g.position;
+      const head = p ? `SHORT ${p.strike} straddle ×${p.qty} @ ${p.credit} · now ${p.debit_now ?? "—"} · open PnL ${p.open_pnl ?? "—"} · out 09:20`
+        : (g.traded_today ? "FLAT · done today" : "FLAT · next 09:15:15");
+      const lt = g.last_trade;
+      const last = lt ? ` · last ${lt.day}: ${lt.strike} sold ${lt.credit} bought ${lt.debit} (${lt.pts > 0 ? "+" : ""}${lt.pts} pts), PnL ${lt.pnl}` : "";
+      line.textContent = `${name} · ${head} · ${g.trades ?? 0} trades (${g.won ?? 0} won), total ${g.realized_total ?? 0}${last}`
+        + (g.last_reject && !p && !g.traded_today ? ` · ${g.last_reject}` : "");
+    }
+
     // Turn of the month (paper only): long 1 lot NIFTY from day -2 to day +3 of each month's turn.
     function renderTurnOfMonth(g) {
       const line = document.getElementById("turnOfMonthLine");
@@ -7871,6 +7892,7 @@
         renderMomentumScalp(paper.momentum_scalp || {});
         renderMomentumScalp(paper.momentum_scalp_aggr || {}, "momentumScalpAggrLine");
         renderTurnOfMonth(paper.turn_of_month || {});
+        renderOpenStraddle(paper.open_straddle_fade || {});
         renderSizeColour(paper.size_colour || {});
         renderVolBuy(paper.vol_buy || {});
         renderVolBuy(paper.vol_buy_r125 || {}, "volBuyR125Line", "Vol-buy R ≥ 1.25 · bid/ask mid (comparison)");
@@ -8389,7 +8411,7 @@
     // ---- paper positions on the option chain and the chart (display only) ----
     // One selector filters both: "off", "all" or a single book. Kept light: small triangles, P&L only on exits.
     const PAPER_SHORT = {
-      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", momentum_scalp: "Scalp", momentum_scalp_aggr: "Scalp+", turn_of_month: "TOM", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
+      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", momentum_scalp: "Scalp", momentum_scalp_aggr: "Scalp+", turn_of_month: "TOM", open_straddle_fade: "OpenFade", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
       expiry_day_straddle: "ExpDay", sensex_expiry_day_strangle: "SX", sensex_expiry_day_straddle: "SXstr",
       daily_strangle_05: "D0.5%", daily_premium50: "D₹50", expiry_afternoon_straddle: "Exp13", sensex_eve_close_strangle: "SXeve", nifty_eve_close_strangle: "NFeve",
     };
