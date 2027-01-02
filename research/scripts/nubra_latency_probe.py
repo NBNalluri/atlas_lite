@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Nubra feed latency probe: how old and how frequent are Nubra's live quotes?
 
-Decides whether Nubra changes the arbitrage / mispricing verdicts. On Kite (Nov research) option
-quotes came every ~750 ms and ~0.8 s behind the exchange, and every edge died within ~1 s.
+Decides whether Nubra changes the arbitrage / mispricing verdicts. On the first broker option quotes
+reach us ~0.8 s after their whole-second exchange stamp (true median probably ~0.3 s; quote_age_tape.py,
+2 Jan 2027), and every edge died within ~1 s.
 
 What it records (v2 livefeed socket, nubra-sdk 0.5.7):
   fast      : last traded price (instruments) and index value; push throttle 100 ms (fastest allowed)
@@ -216,7 +217,8 @@ def report(path: Path) -> str:
     errs = Path(str(path).replace(".jsonl.gz", ".errors.txt"))
     if errs.exists():
         out.append("\nsocket errors:\n" + errs.read_text())
-    out.append("\nKite reference (Nov tape): option quotes every ~750 ms, ~0.8 s behind the exchange.")
+    out.append("\nFirst-broker reference (quote_age_tape.py, 23 Dec tape): raw age median ~0.8 s against a whole-second "
+               "exchange stamp, true median probably ~0.3 s.")
     out.append("Negative ages mean the laptop clock is behind; check `sntp time.apple.com`.")
     text = "\n".join(out)
     Path(str(path).replace(".jsonl.gz", ".report.txt")).write_text(text)

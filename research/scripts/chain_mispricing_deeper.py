@@ -5,7 +5,7 @@
    control, after Kite charges, lots needed to break even.
 
 Bar set before running: retail edge needs mean pts after ask→bid and ~1 pt charges
-clearly positive at delay ≥ 0.25 s (Kite is ~0.8 s behind). Instant-only does not count.
+clearly positive at delay ≥ 0.25 s (quotes are ~0.3-0.8 s behind; quote_age_tape.py). Instant-only does not count.
 """
 
 from __future__ import annotations

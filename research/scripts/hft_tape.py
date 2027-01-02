@@ -4,8 +4,8 @@ edge on this only how HFT does").
 
 Data: data/recordings/depth-*.jsonl.gz — Kite 5-level depth snapshots (~1-2 a second per contract) for NIFTY ATM-1..ATM+1
 CE / PE and the NIFTY future, 5 Oct - 17 Dec 2026 (61 days). Only NIFTY ATM CE / PE and the future are used, 09:20-15:10.
-All fills at the real bid / ask of the snapshot AFTER a 1-second delay (our real latency: Kite quotes ~0.8 s late plus
-order time), Kite charges, 1 lot (65). Signals sampled every 5 s.
+All fills at the real bid / ask of the snapshot AFTER a 1-second delay (our real latency: quotes ~0.3-0.8 s late -
+the exchange stamp is whole seconds, see quote_age_tape.py - plus order time), Kite charges, 1 lot (65). Signals sampled every 5 s.
 
 What HFT firms earn from, and what we can test with this tape:
   A  Order-book imbalance (OBI): (bid qty - ask qty) / (bid qty + ask qty) over 5 levels, on the option and on the future.
