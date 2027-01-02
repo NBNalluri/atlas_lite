@@ -33,6 +33,7 @@ from atlas_lite.log_util import get_logger, ist_now
 from atlas_lite.metrics import quote_ltp
 from atlas_lite.minute_bars import hm_ge, hm_le
 from atlas_lite.paper_vwap_long import aggregate_bars
+from atlas_lite.instruments import round_atm_strike
 
 STRATEGY = "theta_cliff_fence"
 CAPITAL = 200_000.0
@@ -153,7 +154,7 @@ def fence_strikes(
     ce_short = ceil_strike(max(float(spot) + band, float(morning_high)), step)
     pe_short = floor_strike(min(float(spot) - band, float(morning_low)), step)
     if pe_short >= ce_short:
-        mid = int(round(float(spot) / step) * step)
+        mid = round_atm_strike(float(spot), step)
         pe_short = mid - step
         ce_short = mid + step
     w = max(int(wing_pts), step)

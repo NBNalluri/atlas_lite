@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from atlas_lite.metrics import EXPIRY_HHMM, IST, atm_iv_from_prices
+from atlas_lite.instruments import round_atm_strike
 
 NSE_HEADERS = {
     "User-Agent": (
@@ -106,7 +107,7 @@ def parse_nifty_atm_iv(csv_text: str, trade_day: date) -> float | None:
         spot = sum(spots) / len(spots)
     else:
         return None
-    strike = float(int(round(spot / 50.0) * 50))
+    strike = float(round_atm_strike(spot, 50))
     ce = ce_pe.get((expiry, strike, "CE"))
     pe = ce_pe.get((expiry, strike, "PE"))
     if ce is None or pe is None:

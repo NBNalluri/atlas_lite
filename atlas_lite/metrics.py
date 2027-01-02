@@ -282,6 +282,33 @@ def _compact_depth_side(row: dict[str, Any] | None, side: str) -> list[list[floa
     return out
 
 
+BEYOND_BOOK = 0.02  # quantity past the 5 visible levels: filled 2% (min 0.5 pt) worse than the last level
+
+
+def depth_fill(row: dict[str, Any] | None, qty: int | float, side: str) -> float | None:
+    """Average price to BUY (side 'buy': walks the asks) or SELL (walks the bids) `qty` units through the 5 visible
+    depth levels. Quantity beyond the visible book is priced BEYOND_BOOK worse than the last level. Falls back to the
+    top of book when the row has no depth (None when there is no price at all). For large paper orders (50 lots),
+    which the best price alone rarely covers."""
+    buying = str(side).lower() == "buy"
+    levels = _compact_depth_side(row, "sell" if buying else "buy")
+    if not levels or not qty or qty <= 0:
+        top = quote_ask(row) if buying else quote_bid(row)
+        return float(top) if top else None
+    left, cost = float(qty), 0.0
+    for px, q in levels:
+        take = min(left, q)
+        cost += take * px
+        left -= take
+        if left <= 0:
+            break
+    if left > 0:
+        last = levels[-1][0]
+        worse = max(0.5, last * BEYOND_BOOK)
+        cost += left * (last + worse if buying else max(0.05, last - worse))
+    return round(cost / float(qty), 2)
+
+
 def top_of_book(row: dict[str, Any] | None) -> dict[str, Any]:
     """Best bid/ask + sizes, totals, 5-level depth, and exchange timestamps."""
     exch = row.get("exchange_timestamp") if row else None

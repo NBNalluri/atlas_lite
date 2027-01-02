@@ -20,13 +20,14 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+from atlas_lite.agent_gates import NSE_HOLIDAYS
 from atlas_lite.kite_charges import kite_nfo_charges
 from atlas_lite.log_util import get_logger
-from atlas_lite.metrics import quote_ask, quote_bid, quote_ltp
+from atlas_lite.metrics import depth_fill, quote_ask, quote_bid, quote_ltp
 
 STRATEGY = "g2t10"
 LEDGER_NAME = "paper_g2t10.jsonl"
@@ -40,6 +41,26 @@ DEFAULT_LOT_SIZE = 65
 
 def paper_g2t10_enabled() -> bool:
     return os.environ.get("ATLAS_LITE_PAPER_G2T10", "1").strip().lower() in ("1", "true", "yes")
+
+
+def session_day(now: datetime) -> str:
+    """The NSE session a paper book belongs to at `now`: today from 09:15 on a trading day, else the last trading day
+    before (evenings keep today; nights, early mornings, weekends and holidays point back to the last session). Used
+    so a restart after hours restores - and squares off - that session's open trade instead of losing it."""
+    d = now.date()
+    def trading(x: Any) -> bool:
+        return x.weekday() < 5 and x.isoformat() not in NSE_HOLIDAYS
+    if trading(d) and now.strftime("%H:%M") >= "09:15":
+        return d.isoformat()
+    d -= timedelta(days=1)
+    while not trading(d):
+        d -= timedelta(days=1)
+    return d.isoformat()
+
+
+def in_session(now: datetime) -> bool:
+    d = now.date()
+    return d.weekday() < 5 and d.isoformat() not in NSE_HOLIDAYS and "09:15" <= now.strftime("%H:%M") < "15:30"
 
 
 class QuoteSource(Protocol):
@@ -128,15 +149,21 @@ class PaperG2T10:
     # ---- prices ----
 
     @staticmethod
-    def _buy_px(book: QuoteSource, symbol: str) -> float | None:
+    def _buy_px(book: QuoteSource, symbol: str, qty: int | None = None) -> float | None:
+        """Ask (qty given: the average through the visible depth, see metrics.depth_fill); LTP + slip if no ask."""
         row = book.get(symbol)
         ask, ltp = quote_ask(row), quote_ltp(row)
+        if ask and qty:
+            ask = depth_fill(row, qty, "buy") or ask
         return float(ask) if ask else (float(ltp) + SLIP_PTS if ltp else None)
 
     @staticmethod
-    def _sell_px(book: QuoteSource, symbol: str) -> float | None:
+    def _sell_px(book: QuoteSource, symbol: str, qty: int | None = None) -> float | None:
+        """Bid (qty given: the average through the visible depth); LTP - slip if no bid."""
         row = book.get(symbol)
         bid, ltp = quote_bid(row), quote_ltp(row)
+        if bid and qty:
+            bid = depth_fill(row, qty, "sell") or bid
         return float(bid) if bid else (max(0.05, float(ltp) - SLIP_PTS) if ltp else None)
 
     # ---- trades ----
@@ -144,7 +171,7 @@ class PaperG2T10:
     def _close(self, now: datetime, book: QuoteSource, why: str) -> dict[str, Any] | None:
         pos = self.position
         assert pos is not None
-        px = self._sell_px(book, str(pos["symbol"]))
+        px = self._sell_px(book, str(pos["symbol"]), int(pos.get("qty") or 0) or None)
         if px is None:
             self.last_reject = "no_quote_for_exit"
             return None
@@ -168,11 +195,11 @@ class PaperG2T10:
         if not symbol or not strike:
             self.last_reject = "no_atm_symbol"
             return None
-        px = self._buy_px(book, str(symbol))
+        qty = int(self.lot_size)
+        px = self._buy_px(book, str(symbol), qty)
         if not px:
             self.last_reject = "no_quote"
             return None
-        qty = int(self.lot_size)
         ev = self._append({"event": "open", "ts": now.isoformat(), "day": self.day, "leg": leg, "symbol": symbol,
                            "strike": strike, "qty": qty, "fill": round(px, 2), "entry": round(px, 2), "side": "long",
                            "entry_level": round(level, 2), "entry_level_kind": kind,

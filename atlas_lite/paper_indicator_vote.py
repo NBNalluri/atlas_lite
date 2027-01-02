@@ -204,12 +204,25 @@ class PaperIndicatorVote(PaperG2T10):
                 return ev
         if not self.decision_due(now) or not feed or feed.get("error"):
             return None
-        self.done_minute = hm
+        m = _mins(hm)
+        if m <= _mins("09:15") or (m - _mins("09:15")) % 5:
+            self.done_minute = hm  # not the minute after a 5-minute bar closes
+            return None
         raw = feed.get("bars_recent") or feed.get("bars_today") or []
         bars = [b for b in raw if isinstance(b, dict) and str(b.get("t") or "")[:16] < f"{today} {hm}"]
-        b5 = [x for x in bars_5m(bars) if x["complete"]]
-        if not b5 or b5[-1]["day"] != today or _mins(hm) - _mins(b5[-1]["end"]) != 1:
-            return None  # act once, in the minute after a 5-minute bar closes
+        allb = bars_5m(bars)
+        cur = allb[-1] if allb else None
+        ready = bool(cur) and cur["day"] == today and _mins(cur["end"]) == m - 1
+        if ready and not cur["complete"]:
+            # The bar's last 1-minute candle is not in yet: retry every second; late in the minute accept 4 of 5
+            # (a minute with no trade never arrives). done_minute is set only once the vote is taken or given up.
+            ready = now.second >= 50 and cur["n"] >= 4
+        if not ready:
+            if now.second >= 50:
+                self.done_minute = hm
+            return None
+        self.done_minute = hm
+        b5 = [x for x in allb if x["complete"] or x is cur]
         ind = indicator_states(b5)
         j = len(b5) - 1
         v = vote_at(b5, j, ind, today)
@@ -239,11 +252,11 @@ class PaperIndicatorVote(PaperG2T10):
         if not symbol or not strike:
             self.last_reject = "no_atm_symbol"
             return None
-        px = self._buy_px(book, str(symbol))
+        qty = int(self.lot_size) * max(1, int(self.lots))
+        px = self._buy_px(book, str(symbol), qty)  # 50 lots: walk the visible asks
         if not px:
             self.last_reject = "no_quote"
             return None
-        qty = int(self.lot_size) * max(1, int(self.lots))
         ev = self._append({"event": "open", "ts": now.isoformat(), "day": self.day, "leg": leg, "symbol": symbol,
                            "strike": strike, "qty": qty, "lots": self.lots, "fill": round(px, 2),
                            "entry": round(px, 2), "side": "long", "nifty": v["nifty"], "votes": v["votes"],

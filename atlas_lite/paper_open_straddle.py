@@ -25,7 +25,8 @@ from typing import Any
 
 from atlas_lite.agent_gates import NSE_HOLIDAYS
 from atlas_lite.kite_charges import kite_nfo_charges
-from atlas_lite.metrics import quote_ltp
+from atlas_lite.metrics import depth_fill, quote_ltp
+from atlas_lite.instruments import round_atm_strike
 
 STRATEGY = "open_straddle_fade"
 LEDGER_NAME = "paper_open_straddle_fade.jsonl"
@@ -69,7 +70,10 @@ class PaperOpenStraddle:
     def __post_init__(self) -> None:
         self.path = Path(self.path)
         for ev in self._events():
-            if ev.get("event") == "close":
+            if ev.get("event") == "open":
+                self.position = ev  # held until a close follows it, whatever the day (restart-safe)
+            elif ev.get("event") == "close":
+                self.position = None
                 self.trades_total += 1
                 self.realized_total += float(ev.get("pnl") or 0)
                 self.won_total += float(ev.get("pnl") or 0) > 0
@@ -102,23 +106,26 @@ class PaperOpenStraddle:
     def _new_day(self, today: str) -> None:
         if self.day == today:
             return
-        self.day, self.position, self.traded_today, self.last_reject = today, None, False, None
-        for ev in self._events():  # restart-safe: today's open without a close is still held
+        # An unclosed short is never dropped at a day change: it stays in `position` (from __post_init__ or the
+        # day it opened) until a close is written; on_tick buys it back at the next chance ('late_exit').
+        self.day, self.traded_today, self.last_reject = today, False, None
+        for ev in self._events():  # a late buy-back of an earlier day's short does not use up today's trade
             if ev.get("day") != today:
                 continue
-            if ev.get("event") == "open":
-                self.position, self.traded_today = ev, True
-            elif ev.get("event") in ("close", "skip"):
-                self.position, self.traded_today = None, True
+            k = ev.get("event")
+            if k in ("open", "skip") or (k == "close" and str(ev.get("open_day") or today) == today):
+                self.traded_today = True
 
     def on_tick(self, *, now: datetime, spot: float | None, atm: int | None, ce_symbol: str | None,
                 book: Any) -> dict[str, Any] | None:
-        """Called every second 09:15-09:26 with NIFTY spot, the feed's ATM strike / CE symbol and the quote book."""
+        """Called every second 09:15-09:26 (and all market hours while a short is held) with NIFTY spot, the feed's ATM
+        strike / CE symbol and the quote book."""
         today, hms = now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S")
         self._new_day(today)
         if self.position is not None:
-            if hms >= EXIT_AT:
-                return self._close(now, book, force=hms >= FORCE_AT)
+            late = str(self.position.get("day") or "") != today
+            if late or hms >= EXIT_AT:  # a short left from an earlier day (missed buy-back) goes at once
+                return self._close(now, book, force=late or hms >= FORCE_AT, late=late)
             return None
         if self.traded_today or now.weekday() >= 5 or today in NSE_HOLIDAYS:
             return None
@@ -131,7 +138,7 @@ class PaperOpenStraddle:
         if not spot or not atm or not ce_symbol:
             self.last_reject = "no NIFTY spot / option symbols yet"
             return None
-        K = int(round(float(spot) / 50) * 50)
+        K = round_atm_strike(float(spot), 50)
         ce_sym, pe_sym = chain_symbol(ce_symbol, int(atm), K, "CE"), chain_symbol(ce_symbol, int(atm), K, "PE")
         (cb, ca, _), (pb, pa, _) = _quote(book, ce_sym), _quote(book, pe_sym)
         if not (cb and ca and pb and pa) or ca < cb or pa < pb:
@@ -141,7 +148,10 @@ class PaperOpenStraddle:
             self.last_reject = f"{K} spread too wide (CE {ca - cb:.2f}, PE {pa - pb:.2f})"
             return None
         qty = int(self.lot_size) * max(1, int(self.lots))
-        ev = self._append({"event": "open", "ts": now.isoformat(), "day": today, "side": "short", "strike": K,
+        cb = depth_fill(book.get(ce_sym), qty, "sell") or cb  # 50 lots: walk the visible bids
+        pb = depth_fill(book.get(pe_sym), qty, "sell") or pb
+        ev = self._append({"event": "open", "ts": now.isoformat(), "opened_at": now.isoformat(), "day": today,
+                           "side": "short", "strike": K, "symbol": f"{K} straddle (short CE + PE)",
                            "ce_symbol": ce_sym, "pe_symbol": pe_sym, "ce_fill": cb, "pe_fill": pb,
                            "credit": round(cb + pb, 2), "qty": qty, "lots": self.lots, "nifty": round(float(spot), 2),
                            "reason": f"sell the {K} straddle at the bids {cb} + {pb}, buy back at {EXIT_AT[:5]}"})
@@ -149,10 +159,15 @@ class PaperOpenStraddle:
             self.position, self.traded_today = ev, True
         return ev
 
-    def _close(self, now: datetime, book: Any, *, force: bool) -> dict[str, Any] | None:
+    def _close(self, now: datetime, book: Any, *, force: bool, late: bool = False) -> dict[str, Any] | None:
         pos = self.position
         assert pos is not None
         (_, ca, cl), (_, pa, pl) = _quote(book, pos["ce_symbol"]), _quote(book, pos["pe_symbol"])
+        q0 = int(pos["qty"])
+        if ca:
+            ca = depth_fill(book.get(pos["ce_symbol"]), q0, "buy") or ca  # walk the visible asks
+        if pa:
+            pa = depth_fill(book.get(pos["pe_symbol"]), q0, "buy") or pa
         ce_out, pe_out = ca or (cl if force else None), pa or (pl if force else None)
         if ce_out is None or pe_out is None:
             self.last_reject = "waiting for an ask to buy back"
@@ -162,12 +177,15 @@ class PaperOpenStraddle:
         gross = round((ce_in - ce_out + pe_in - pe_out) * q, 2)
         ch = kite_nfo_charges([(ce_in, q, "sell"), (pe_in, q, "sell"), (ce_out, q, "buy"), (pe_out, q, "buy")])["total"]
         pnl = round(gross - ch, 2)
-        ev = self._append({"event": "close", "ts": now.isoformat(), "day": self.day, "strike": pos.get("strike"),
+        ev = self._append({"event": "close", "ts": now.isoformat(), "opened_at": pos.get("opened_at") or pos.get("ts"),
+                           "day": self.day, "open_day": pos.get("day"), "side": "short",
+                           "symbol": pos.get("symbol") or f"{pos.get('strike')} straddle (short CE + PE)",
+                           "strike": pos.get("strike"), "entry": pos.get("credit"), "exit": round(ce_out + pe_out, 2),
                            "qty": q, "ce_fill": ce_in, "pe_fill": pe_in, "ce_exit": ce_out, "pe_exit": pe_out,
                            "credit": pos.get("credit"), "debit": round(ce_out + pe_out, 2),
                            "pts": round(ce_in + pe_in - ce_out - pe_out, 2), "pnl_gross": gross,
                            "charges": round(ch, 2), "pnl": pnl,
-                           "reason": "exit_0920" if ca and pa else "forced_ltp" if force else "exit_0920"})
+                           "reason": "late_exit" if late else ("exit_0920" if ca and pa else "forced_ltp")})
         if ev is not None:
             self.position = None
             self.trades_total += 1

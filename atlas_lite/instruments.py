@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import csv
 import io
 from dataclasses import dataclass
@@ -19,9 +21,10 @@ SENSEX_ATM_HYSTERESIS_PTS = 16.0
 
 
 def round_atm_strike(spot: float, step: int = NIFTY_STRIKE_STEP) -> int:
-    """Same rule as Atlas signal engine: round(spot / step) × step."""
+    """Nearest strike, exact halves rounded UP (25225 -> 25250). Python's round() is banker's rounding and sent an exact
+    half to the even multiple (25225 -> 25200, 25325 -> 25300); every ATM pick in the app uses this helper."""
     step = max(step, 1)
-    return int(round(spot / step) * step)
+    return int(math.floor(spot / step + 0.5) * step)
 
 
 def sticky_atm_strike(

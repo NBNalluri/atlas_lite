@@ -35,7 +35,7 @@ from atlas_lite.agent_gates import _is_nse_trading_day
 from atlas_lite.kite_charges import kite_nfo_charges
 from atlas_lite.live_eve_strangle import LiveShortStrangle
 from atlas_lite.log_util import get_logger
-from atlas_lite.metrics import quote_ask, quote_bid, quote_ltp
+from atlas_lite.metrics import depth_fill, quote_ask, quote_bid, quote_ltp
 from atlas_lite.minute_bars import hm_ge, hm_lt
 from atlas_lite.paper_weekly_sell import sessions_until
 
@@ -401,14 +401,19 @@ class PaperExpirySell:
     # ---- pricing ----
 
     @staticmethod
-    def _fill(row: dict[str, Any] | None, selling: bool) -> float | None:
+    def _fill(row: dict[str, Any] | None, selling: bool, qty: int | None = None) -> float | None:
+        """Bid / ask (qty given: the average through the visible depth, so 50 paper lots pay for size)."""
         ltp = quote_ltp(row)
         if ltp is None or ltp <= 0:
             return None
         if selling:
             bid = quote_bid(row)
+            if bid and bid > 0 and qty:
+                bid = depth_fill(row, qty, "sell") or bid
             return bid if bid and bid > 0 else max(0.05, ltp - SLIP_PTS)
         ask = quote_ask(row)
+        if ask and ask > 0 and qty:
+            ask = depth_fill(row, qty, "buy") or ask
         return ask if ask and ask > 0 else ltp + SLIP_PTS
 
     # ---- open ----
@@ -453,7 +458,7 @@ class PaperExpirySell:
         for k, opt, sign in spec:
             sym = option_symbol(k, opt)
             row = book.get(sym)
-            ltp, fill = quote_ltp(row), self._fill(row, selling=sign < 0)
+            ltp, fill = quote_ltp(row), self._fill(row, selling=sign < 0, qty=qty)
             if not ltp or fill is None:
                 self.last_reject = f"no_quote_{k}{opt}"
                 return None
@@ -497,7 +502,7 @@ class PaperExpirySell:
     def _leg_stop(self, now: datetime, book: QuoteSource, leg: Leg) -> dict[str, Any] | None:
         pos = self.position
         assert pos is not None
-        px = self._fill(book.get(leg.symbol), selling=False)
+        px = self._fill(book.get(leg.symbol), selling=False, qty=pos.qty)
         if px is None:
             return None
         pts_qty = round((leg.fill - px) * pos.qty, 2)
@@ -524,7 +529,7 @@ class PaperExpirySell:
             if leg.exit is not None:
                 exits.append({"strike": leg.strike, "opt": leg.opt, "exit": leg.exit, "stopped": True})
                 continue
-            px = self._fill(book.get(leg.symbol), selling=leg.sign > 0)
+            px = self._fill(book.get(leg.symbol), selling=leg.sign > 0, qty=pos.qty)
             if px is None:
                 px = leg.mark
                 known = False
@@ -581,8 +586,15 @@ class PaperExpirySell:
                 return self._close(now, book, "expiry")
             out = None
             for leg in pos.legs:
-                if leg.sign < 0 and leg.exit is None and leg.mark is not None and leg.mark >= leg.entry * (1 + self.stop):
-                    out = self._leg_stop(now, book, leg) or out
+                if leg.sign < 0 and leg.exit is None and leg.mark is not None:
+                    # Trigger on what the buy-back costs (the ask) when the quote is two-sided and sane; the last trade
+                    # alone lagged: the stop fired only after buying back already cost more.
+                    row = book.get(leg.symbol)
+                    bid, ask = quote_bid(row), quote_ask(row)
+                    sane = bool(bid and ask and 0 < bid <= ask and ask - bid <= max(2.0, 0.1 * bid))
+                    trig = float(ask) if sane else leg.mark
+                    if trig >= leg.entry * (1 + self.stop):
+                        out = self._leg_stop(now, book, leg) or out
             if all(leg.exit is not None for leg in pos.legs if leg.sign < 0):
                 return self._close(now, book, "all_legs_stopped")
             return out
@@ -638,7 +650,7 @@ class PaperExpirySell:
             "last_reject": self.last_reject, "position": None, "retired": self.retired,
         }
         if self.hmm_shadow:
-            today = datetime.now().strftime("%Y-%m-%d")
+            today = datetime.now(IST).strftime("%Y-%m-%d")  # IST day (the container clock is UTC)
             if getattr(self, "_hmm_day", None) != today:
                 self._hmm_day, self._hmm_today = today, self.hmm_state(today)
             body["hmm"] = self._hmm_today

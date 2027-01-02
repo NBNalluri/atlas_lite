@@ -26,6 +26,7 @@ from typing import Any
 
 from atlas_lite.metrics import quote_oi
 from atlas_lite.paper_g2t10 import PaperG2T10, QuoteSource
+from atlas_lite.instruments import round_atm_strike
 
 STRATEGY = "size_colour"
 LEDGER_NAME = "paper_size_colour.jsonl"
@@ -163,7 +164,7 @@ class PaperSizeColour(PaperG2T10):
             return None
         spot = float(spot)
         d_pe = d_ce = base = 0.0
-        k0 = int(round(spot / 50) * 50)
+        k0 = round_atm_strike(spot, 50)
         for k in range(k0 - NEAR_PTS, k0 + NEAR_PTS + 1, 50):
             for side in ("CE", "PE"):
                 sym = chain_symbol(ce_sym, atm, k, side)

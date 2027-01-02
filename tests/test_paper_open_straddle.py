@@ -57,3 +57,28 @@ def test_no_trade_on_weekends_or_holidays(tmp_path: Path) -> None:
     assert b.on_tick(now=at("2027-01-02", "09:15:20"), spot=25250.0, atm=25300, ce_symbol=CE0, book=book) is None  # Sat
     assert b.on_tick(now=at("2027-01-26", "09:15:20"), spot=25250.0, atm=25300, ce_symbol=CE0, book=book) is None  # holiday
     assert not (tmp_path / "o.jsonl").exists()
+
+
+def test_unclosed_short_survives_restart_and_next_day_then_is_bought_back(tmp_path: Path) -> None:
+    """A missed 09:20 buy-back (app down) must not be forgotten: restored on restart and on later days, bought back at
+    once ('late_exit'), and the new day's own trade still happens."""
+    path = tmp_path / "o.jsonl"
+    b = PaperOpenStraddle(path=path, lot_size=65, lots=50)
+    book = {"NFO:NIFTY2710525250CE": q(150.0, 150.3), "NFO:NIFTY2710525250PE": q(140.0, 140.2)}
+    assert b.on_tick(now=at("2027-01-04", "09:15:16"), spot=25262.0, atm=25300, ce_symbol=CE0, book=book)["event"] == "open"
+    # app down through 09:20; restart the next morning before the open
+    b2 = PaperOpenStraddle(path=path, lot_size=65, lots=50)
+    assert b2.position is not None and b2.position["day"] == "2027-01-04"
+    assert b2.snapshot(book)["position"]["strike"] == 25250  # still shown as held
+    nxt = {"NFO:NIFTY2710525250CE": q(160.0, 160.4), "NFO:NIFTY2710525250PE": q(120.0, 120.2),
+           "NFO:NIFTY2710525300CE": q(130.0, 130.2), "NFO:NIFTY2710525300PE": q(135.0, 135.3)}
+    out = b2.on_tick(now=at("2027-01-05", "09:15:01"), spot=25300.0, atm=25300, ce_symbol=CE0, book=nxt)
+    assert out["event"] == "close" and out["reason"] == "late_exit" and out["open_day"] == "2027-01-04"
+    assert out["pts"] == round(290.0 - 160.4 - 120.2, 2)
+    # today's own trade still goes ahead, and a restart after the late close does not block or repeat it
+    b3 = PaperOpenStraddle(path=path, lot_size=65, lots=50)
+    assert b3.position is None
+    ev = b3.on_tick(now=at("2027-01-05", "09:15:20"), spot=25300.0, atm=25300, ce_symbol=CE0, book=nxt)
+    assert ev["event"] == "open" and ev["strike"] == 25300
+    events = [json.loads(x)["event"] for x in path.read_text().splitlines()]
+    assert events == ["open", "close", "open"]

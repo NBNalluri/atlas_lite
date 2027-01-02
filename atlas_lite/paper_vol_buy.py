@@ -27,6 +27,7 @@ from typing import Any
 from atlas_lite.agent_gates import NSE_HOLIDAYS
 from atlas_lite.kite_charges import kite_nfo_charges
 from atlas_lite.metrics import quote_ltp
+from atlas_lite.instruments import round_atm_strike
 
 STRATEGY = "vol_buy"
 LEDGER_NAME = "paper_vol_buy.jsonl"
@@ -163,6 +164,8 @@ class PaperVolBuy:
     def _new_day(self, today: str) -> None:
         if self.day == today:
             return
+        # An unclosed straddle is never dropped at a day change (a 15:10 buy-back that found no quotes keeps retrying
+        # through the evening): it is restored from the whole ledger and sold at the next session's first quotes.
         self.day, self.position, self.trades, self.realized, self.traded_today = today, None, 0, 0.0, False
         self.vix_by_min, self.last_slot, self.done_minute = {}, None, ""
         try:
@@ -171,25 +174,27 @@ class PaperVolBuy:
             lines = []
         opened: dict[str, dict[str, Any]] = {}
         for line in lines:
-            if f'"day":"{today}"' not in line:
+            if '"open"' not in line and '"close"' not in line:  # quick skip of slot lines (any JSON spacing)
                 continue
             try:
                 ev = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            k = ev.get("event")
+            k, on_today = ev.get("event"), ev.get("day") == today
             if k == "open":
                 opened.setdefault(str(ev.get("trade_id")), {})[str(ev.get("leg"))] = ev
-                self.traded_today = True
+                self.traded_today = self.traded_today or on_today
             elif k == "close":
                 opened.pop(str(ev.get("trade_id")), None)
-                self.realized += float(ev.get("pnl") or 0)
-                if ev.get("leg") == "pe":
-                    self.trades += 1
-        for tid, legs in opened.items():  # restart while holding: restore the straddle
+                if on_today:
+                    self.realized += float(ev.get("pnl") or 0)
+                    if ev.get("leg") == "pe":
+                        self.trades += 1
+        for tid, legs in opened.items():  # restart while holding (today or an earlier day): restore the straddle
             if "ce" in legs and "pe" in legs:
                 ce, pe = legs["ce"], legs["pe"]
-                self.position = {"trade_id": tid, "strike": ce.get("strike"), "ce_symbol": ce["symbol"], "pe_symbol": pe["symbol"],
+                self.position = {"trade_id": tid, "day": str(ce.get("day") or tid[:10]), "strike": ce.get("strike"),
+                                 "ce_symbol": ce["symbol"], "pe_symbol": pe["symbol"],
                                  "ce_fill": float(ce["fill"]), "pe_fill": float(pe["fill"]), "qty": int(ce.get("qty") or self.lot_size),
                                  "cost": float(ce["fill"]) + float(pe["fill"]), "opened_at": ce.get("ts")}
 
@@ -275,6 +280,9 @@ class PaperVolBuy:
         pos = self.position
         if pos is not None:  # every second: take profit / stop on the bids, 15:10
             bc, bp = self._bid(book, pos["ce_symbol"]), self._bid(book, pos["pe_symbol"])
+            if str(pos.get("day") or today) != today:  # left from an earlier session: sell at the first quotes
+                live = now.weekday() < 5 and today not in NSE_HOLIDAYS and "09:16" <= hm <= "15:30"
+                return self._close(now, book, "late_exit") if live else None
             if hm >= EXIT_AT:
                 return self._close(now, book, "exit_1510")
             if bc is not None and bp is not None:
@@ -324,7 +332,7 @@ class PaperVolBuy:
             return None
         forecast = self.model.predict(x)
         spot = float(bars[-1]["c"])
-        K = int(round(spot / 50) * 50)
+        K = round_atm_strike(spot, 50)
         atm, ce_sym0 = int(feed.get("atm") or 0), str(feed.get("ce_symbol") or "")
         if not atm or not ce_sym0:
             log("no option symbols")
@@ -353,7 +361,7 @@ class PaperVolBuy:
             self._append({"event": "open", "ts": now.isoformat(), "day": today, "trade_id": tid, "leg": leg, "symbol": sym,
                           "strike": K, "qty": q, "fill": round(fill, 2), "entry": round(fill, 2), "side": "long", "nifty": spot,
                           "reason": f"model expects {forecast:.0f} pts to 15:10 vs {implied:.0f} priced (R {R:.2f} ≥ {self.r_cut:.2f})"})
-        self.position = {"trade_id": tid, "strike": K, "ce_symbol": ce_sym, "pe_symbol": pe_sym, "ce_fill": round(ca, 2),
+        self.position = {"trade_id": tid, "day": today, "strike": K, "ce_symbol": ce_sym, "pe_symbol": pe_sym, "ce_fill": round(ca, 2),
                          "pe_fill": round(pa, 2), "qty": q, "cost": round(ca + pa, 2), "opened_at": now.isoformat()}
         self.traded_today = True
         log("buy straddle", **info)

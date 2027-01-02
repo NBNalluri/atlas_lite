@@ -102,7 +102,7 @@ from atlas_lite.paper_expiry_sell import (
     PaperExpirySell,
     paper_expiry_sell_enabled,
 )
-from atlas_lite.paper_g2t10 import PaperG2T10  # retired 25 Nov 2026; the type stays for the dead-safe paths
+from atlas_lite.paper_g2t10 import PaperG2T10, in_session, session_day  # g2t10 itself retired 25 Nov 2026
 from atlas_lite.paper_model_vote import LEDGER_NAME as MODEL_VOTE_LEDGER, PaperModelVote, paper_model_vote_enabled
 from atlas_lite.paper_model_vote import (
     AGGR_CONF_CUT as MODEL_VOTE_AGGR_CUT,
@@ -3043,7 +3043,7 @@ class FeedEngine:
         if not spot:
             return None
         step = int(u.strike_step or 50)
-        atm = int(round(spot / step) * step)
+        atm = round_atm_strike(spot, step)
         strikes = list(range(atm - OPENVOL_RANGE_PTS, atm + OPENVOL_RANGE_PTS + step, step))
         syms = {(k, side): u.option_symbol(k, side) for k in strikes for side in ("CE", "PE")}
         extra = [nb.config.symbol] + ([u.fut_symbol] if u.fut_symbol else [])
@@ -3910,12 +3910,31 @@ class FeedEngine:
             final = ((body.get("data") or {}).get("final") or {}) if isinstance(body, dict) else {}
         return {"required": round(float(final.get("total") or 0.0), 2), "available": round(client.equity_available(), 2)}
 
+    def _late_square_off(self, book: PaperG2T10, now: datetime) -> bool:
+        """Outside market hours: restore the last session's open trade (a restart after 15:30, overnight or on a
+        weekend / holiday) and square it off on its last quotes ('late_square_off'). True = handled, skip the normal
+        path this round (it would roll the day and book the trade as missed_square_off with an unknown P&L)."""
+        if in_session(now):
+            return False
+        sd = session_day(now)
+        if book.day not in ("", sd):  # already on another day (e.g. rolled to today before 09:15): leave it alone
+            return False
+        book._new_day(sd)
+        if book.position is None:
+            return False
+        if book._close(now, self.book, "late_square_off") is None:
+            book.last_reject = "late square-off: waiting for a quote"
+        return True
+
     async def _paper_g2t10_loop(self, book: PaperG2T10) -> None:
         """G2T10 baseline: every second with the LLM buyer's feed (today's 1-minute bars, ATM symbols); paper only."""
         interval = max(1.0, STREAM_INTERVAL_MS / 1000.0)
         while True:
             try:
                 now = datetime.now(IST)
+                if isinstance(book, PaperG2T10) and self._late_square_off(book, now):
+                    await asyncio.sleep(5.0)
+                    continue
                 if now.weekday() >= 5 and book.position is None:
                     await asyncio.sleep(30.0)
                     continue
@@ -3953,6 +3972,9 @@ class FeedEngine:
         while True:
             try:
                 now = datetime.now(IST)
+                if self._late_square_off(book, now):  # a restart after hours must not lose the day's open trade
+                    await asyncio.sleep(5.0)
+                    continue
                 if now.weekday() >= 5 and book.position is None:
                     await asyncio.sleep(30.0)
                     continue
@@ -3994,7 +4016,10 @@ class FeedEngine:
             try:
                 now = datetime.now(IST)
                 hms = now.strftime("%H:%M:%S")
-                if (now.weekday() >= 5 and book.position is None) or not ("09:15:00" <= hms <= "09:26:00"):
+                # Flat: only the 09:15-09:26 window. Holding (e.g. a buy-back missed by a restart or a pause): every
+                # second of market hours until it is bought back.
+                window = ("09:15:00", "15:30:00") if book.position is not None else ("09:15:00", "09:26:00")
+                if now.weekday() >= 5 or not (window[0] <= hms <= window[1]):
                     await asyncio.sleep(1.0 if "09:14:30" <= hms <= "09:26:00" else 20.0)
                     continue
                 nb = self.notebooks.get("nifty")

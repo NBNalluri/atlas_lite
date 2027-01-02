@@ -23,6 +23,7 @@ from typing import Any
 
 from atlas_lite.agent_gates import NSE_HOLIDAYS
 from atlas_lite.log_util import get_logger
+from atlas_lite.metrics import IST
 
 STRATEGY = "turn_of_month"
 LEDGER_NAME = "paper_turn_of_month.jsonl"
@@ -125,7 +126,8 @@ class PaperTurnOfMonth:
 
     def _open(self, now: datetime, spot: float, qty: int, today: date) -> dict[str, Any] | None:
         ex = exit_day_after(today)
-        ev = self._append({"event": "open", "ts": now.isoformat(), "day": today.isoformat(), "entry_day": today.isoformat(),
+        ev = self._append({"event": "open", "ts": now.isoformat(), "opened_at": now.isoformat(), "day": today.isoformat(),
+                           "entry_day": today.isoformat(),
                            "exit_day": ex.isoformat(), "symbol": "NSE:NIFTY 50 (futures proxy)", "side": "long",
                            "qty": qty, "lots": self.lots, "entry": round(spot, 2),
                            "reason": f"day -2 of {today:%b %Y}: long to the close of day +3 ({ex.isoformat()})"})
@@ -139,7 +141,8 @@ class PaperTurnOfMonth:
         qty, entry = int(pos["qty"]), float(pos["entry"])
         gross = round((spot - entry) * qty, 2)
         charges = round(COST * (entry + spot) / 2 * qty, 2)
-        ev = self._append({"event": "close", "ts": now.isoformat(), "day": now.date().isoformat(),
+        ev = self._append({"event": "close", "ts": now.isoformat(), "opened_at": pos.get("opened_at") or pos.get("ts"),
+                           "day": now.date().isoformat(),
                            "entry_day": pos.get("entry_day"), "exit_day": pos.get("exit_day"),
                            "symbol": pos.get("symbol"), "side": "long", "qty": qty, "entry": entry,
                            "exit": round(spot, 2), "pts": round(spot - entry, 2), "pnl_gross": gross,
@@ -150,7 +153,7 @@ class PaperTurnOfMonth:
         return ev
 
     def snapshot(self) -> dict[str, Any]:
-        now = datetime.now().date()
+        now = datetime.now(IST).date()  # the container clock is UTC; session days are IST
         nxt = entry_day(now.year, now.month)
         if nxt < now or (self.closed and str(self.closed[-1].get("entry_day")) == nxt.isoformat()):
             y, m = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
