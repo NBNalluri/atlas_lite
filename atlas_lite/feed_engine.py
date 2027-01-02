@@ -646,15 +646,15 @@ PAPER_BOOK_GATES: dict[str, tuple[str, str]] = {
     ),
     "momentum_scalp": (
         "every second 09:20–14:45 · NIFTY ≥ 12 pts in 60 s with the 1-min EMA9/21 trend and the future's buy/sell qty ≥ 1.2 "
-        "(≤ 0.83 down) → 50 lots ATM CE / PE at the ask · paper only (operator's call 1 Jan 2027; tick test 1 lot −₹43 a "
-        "trade, Dec only for pressure, built to watch)",
+        "(≤ 0.83 down) → 1 lot ATM CE / PE at the ask · paper only (operator's call 1 Jan 2027, 1 lot from 2 Jan; tick "
+        "test 1 lot −₹43 a trade, Dec only for pressure, built to watch)",
         "stop −5 option pts; at each +10 the stop locks 5 below it and the target moves up 10 (trailing target) · time "
         "stop 30 min · square-off 15:14 · one at a time",
     ),
     "momentum_scalp_aggr": (
-        "every second 09:20–14:45 · NIFTY ≥ 8 pts in 60 s with the 1-min EMA9/21 trend and the future's order book leaning "
-        "the same way (buy/sell qty ≥ 1) → 50 lots ATM CE / PE at the ask · paper only (operator's call 1 Jan 2027, "
-        "'more aggressive', side by side with momentum_scalp; tick test 1 lot −₹68 to −₹79 a trade)",
+        "every second 09:20–14:45 · NIFTY ≥ 8 pts in 60 s with the 1-min EMA9/21 trend, no order-book check → 1 lot ATM "
+        "CE / PE at the ask · paper only (operator's call 1-2 Jan 2027, 'more aggressive, more trades a day', side by side "
+        "with momentum_scalp; tick test 1 lot ≈ −₹79 a trade, ~43 a day)",
         "same exits: stop −5; at each +10 the stop locks 5 below, target +10 more · time stop 30 min · square-off 15:14",
     ),
     "turn_of_month": (
@@ -1164,7 +1164,7 @@ class FeedEngine:
         if paper_momentum_scalp_enabled():  # operator's call 1 Jan 2027: paper only, 50 lots, expected to lose
             self._paper_momentum_scalp = PaperMomentumScalp(path=self.data_dir / MOMENTUM_SCALP_LEDGER,
                                                             lot_size=self._nifty_option_lot())
-            self._log.info("momentum_scalp book: paper, 12 pts / 60 s + trend + pressure, +10 / -5 trailing, 50 lots")
+            self._log.info("momentum_scalp book: paper, 12 pts / 60 s + trend + pressure, +10 / -5 trailing, 1 lot")
         if paper_turn_of_month_enabled():  # operator's call 2 Jan 2027: paper only, 1 lot NIFTY over the month's turn
             self._paper_turn_of_month = PaperTurnOfMonth(path=self.data_dir / TURN_OF_MONTH_LEDGER,
                                                          lot_size=self._nifty_option_lot())
@@ -1247,7 +1247,7 @@ class FeedEngine:
                     path=self.data_dir / cfg["ledger"], strategy=name, sessions=cfg["sessions"], dist=cfg["dist"],
                     wing_pct=cfg["wing_pct"], stop=cfg["stop"], min_vix=cfg["min_vix"],
                     lot_size=self._index_option_lot(cfg["index"]), name=cfg["name"], retired=cfg.get("retired", False),
-                    **{k: cfg[k] for k in ("entry_at", "entry_closed", "exit_at", "lots") if k in cfg},
+                    **{k: cfg[k] for k in ("entry_at", "entry_closed", "exit_at", "lots", "hmm_shadow") if k in cfg},
                     **({"skip_expiries": tuple(cfg["skip_expiries"])} if cfg.get("skip_expiries") else {}),
                 )
                 if cfg.get("kind") == "daily":  # non-expiry days, closed the same day

@@ -54,7 +54,7 @@ def test_buys_50_lots_on_move_with_trend_and_pressure(tmp_path: Path) -> None:
     bk = Book()
     b = PaperMomentumScalp(path=tmp_path / "s.jsonl", lot_size=65)
     ev = run_up(b, bk, pressure=1.5)
-    assert ev and ev["event"] == "open" and ev["leg"] == "ce" and ev["qty"] == 3250
+    assert ev and ev["event"] == "open" and ev["leg"] == "ce" and ev["qty"] == 65
     assert b.levels == {"stop": ev["fill"] - 5, "target": ev["fill"] + 10, "steps": 0}
 
 
@@ -95,5 +95,8 @@ def test_aggressive_copy_takes_smaller_moves_and_any_lean(tmp_path: Path) -> Non
     aggr = PaperMomentumScalp(path=tmp_path / "g.jsonl", lot_size=65, strategy="momentum_scalp_aggr",
                               move_pts=AGGR_MOVE_PTS, pressure_min=AGGR_PRESSURE)
     ev = run_up(aggr, bk, pressure=1.05, move=9.0)
-    assert ev and ev["leg"] == "ce" and ev["qty"] == 3250 and ev["strategy"] == "momentum_scalp_aggr"
+    assert ev and ev["leg"] == "ce" and ev["qty"] == 65 and ev["strategy"] == "momentum_scalp_aggr"
     assert "9.0 pts" in ev["reason"]
+    # no order-book check: trades even with the book leaning against, or with no book data
+    a2 = PaperMomentumScalp(path=tmp_path / "h.jsonl", lot_size=65, move_pts=AGGR_MOVE_PTS, pressure_min=AGGR_PRESSURE)
+    assert run_up(a2, bk, pressure=None, move=9.0) is not None

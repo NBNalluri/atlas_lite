@@ -2530,11 +2530,11 @@
           <article class="book-card" data-src="indicatorVoteLine" data-title="Indicator vote (8) · trailing SL + target · 50 lots">
             <div class="history-detail book-src" id="indicatorVoteLine">Indicator vote (8) · trailing SL + target · 50 lots: —</div>
           </article>
-          <article class="book-card" data-src="momentumScalpLine" data-title="Momentum scalper · +10 / −5 trailing · 50 lots">
-            <div class="history-detail book-src" id="momentumScalpLine">Momentum scalper · +10 / −5 trailing · 50 lots: —</div>
+          <article class="book-card" data-src="momentumScalpLine" data-title="Momentum scalper · +10 / −5 trailing · 1 lot">
+            <div class="history-detail book-src" id="momentumScalpLine">Momentum scalper · +10 / −5 trailing · 1 lot: —</div>
           </article>
-          <article class="book-card" data-src="momentumScalpAggrLine" data-title="Momentum scalper · aggressive (8 pts / 60 s) · 50 lots">
-            <div class="history-detail book-src" id="momentumScalpAggrLine">Momentum scalper · aggressive (8 pts / 60 s) · 50 lots: —</div>
+          <article class="book-card" data-src="momentumScalpAggrLine" data-title="Momentum scalper · aggressive (8 pts / 60 s, no order-book check) · 1 lot">
+            <div class="history-detail book-src" id="momentumScalpAggrLine">Momentum scalper · aggressive (8 pts / 60 s, no order-book check) · 1 lot: —</div>
           </article>
           <article class="book-card" data-src="turnOfMonthLine" data-title="Turn of the month · long NIFTY day −2 → +3 · 1 lot">
             <div class="history-detail book-src" id="turnOfMonthLine">Turn of the month · long NIFTY day −2 → +3 · 1 lot: —</div>
@@ -7330,7 +7330,7 @@
     function renderMomentumScalp(g, id = "momentumScalpLine") {
       const line = document.getElementById(id);
       if (!line) return;
-      const name = g.name || "Momentum scalper · +10 / −5 trailing · 50 lots";
+      const name = g.name || "Momentum scalper · +10 / −5 trailing · 1 lot";
       if (!g.enabled) {
         line.textContent = `${g.name || name} · off (ATLAS_LITE_PAPER_MOMENTUM_SCALP=0)`;
         return;
@@ -7712,6 +7712,14 @@
         "no runs yet (server job 09:13 weekdays; ₹1 lakh a trade, fills 1 s after a ₹100+ gap, exits when it reverses or 15:15)");
     }
 
+    // HMM regime (shadow, recorded on each trade, never acts): calm / normal / wild known before today.
+    function hmmText(h) {
+      if (!h || !h.state) return "";
+      const p = h.p || {};
+      return ` · HMM today: ${h.state} (calm ${Math.round((p.calm || 0) * 100)}%, normal ${Math.round((p.normal || 0) * 100)}%,`
+        + ` wild ${Math.round((p.wild || 0) * 100)}%; shadow only)`;
+    }
+
     function renderExpirySell(elId, eb) {
       const line = document.getElementById(elId);
       if (!line) return;
@@ -7735,11 +7743,13 @@
           return;
         }
         const gate = eb.min_vix ? ` if VIX ≥ ${eb.min_vix}` : "";
-        line.textContent = `${name} · FLAT · enters ${when}${gate}` + (eb.last_reject ? ` · ${eb.last_reject}` : "") + dry + expiryLiveText(eb.live);
+        line.textContent = `${name} · FLAT · enters ${when}${gate}` + (eb.last_reject ? ` · ${eb.last_reject}` : "") + dry + expiryLiveText(eb.live)
+          + hmmText(eb.hmm);
         return;
       }
       line.textContent =
-        `${name} · exp ${pos.expiry} · qty ${pos.qty} (VIX ${pos.vix ?? "—"}) · ${pos.legs.join(", ")} · open PnL ${pos.open_pnl ?? "—"}` + dry + expiryLiveText(eb.live);
+        `${name} · exp ${pos.expiry} · qty ${pos.qty} (VIX ${pos.vix ?? "—"}) · ${pos.legs.join(", ")} · open PnL ${pos.open_pnl ?? "—"}` + dry + expiryLiveText(eb.live)
+        + hmmText(eb.hmm);
     }
 
 

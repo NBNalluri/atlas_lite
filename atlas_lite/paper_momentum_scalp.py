@@ -1,5 +1,5 @@
 """Momentum scalper: direction + momentum + order-book pressure, checked every second; +10 / -5 with a trailing
-target; 50 lots. Paper only, never live, no LLM.
+target; 1 lot (50 lots on 1 Jan 2027, back to 1 lot 2 Jan: operator's call). Paper only, never live, no LLM.
 
 Operator's call, 1 Jan 2027 ("I need a new scalper .. we know the direction, volume, momentum; if it is strong up buy
 call, target 10 points and stop loss 5 points; same for put"; then trailing SL / target, 50 lots). The closest tested
@@ -12,7 +12,7 @@ Every second 09:20-14:45, flat:
   momentum  : NIFTY spot moved >= MOVE_PTS in the last WINDOW_S seconds in that direction
   pressure  : NIFTY future's total resting buy quantity / sell quantity >= PRESSURE (up) or <= 1 / PRESSURE (down);
               the index has no volume, so order-book pressure stands in for it
-  -> buy 50 lots of the ATM CE (up) / PE (down) at the ask. One trade at a time.
+  -> buy 1 lot of the ATM CE (up) / PE (down) at the ask. One trade at a time.
 Exits on the option's bid, every second: stop entry - 5; at entry + 10 the trade stays in, the stop locks 5 below that
 target and the next target is 10 higher (trailing target); time stop 30 minutes; square-off 15:14.
 """
@@ -30,7 +30,7 @@ from atlas_lite.paper_indicator_vote import PaperIndicatorVote
 
 STRATEGY = "momentum_scalp"
 LEDGER_NAME = "paper_momentum_scalp.jsonl"
-NAME = "Momentum scalper · +10 / −5 trailing · 50 lots"
+NAME = "Momentum scalper · +10 / −5 trailing · 1 lot"
 MOVE_PTS, WINDOW_S, PRESSURE = 12.0, 60, 1.2
 FIRST_ENTRY, LAST_ENTRY, EXIT_AT = "09:20", "14:45", "15:14"
 HOLD_S = 1800
@@ -38,8 +38,9 @@ HOLD_S = 1800
 # no trail): 8 pts / 60 s + pressure 1.2 -> 11 a day, -Rs 68 a lot a trade; without pressure 43 a day, -Rs 79.
 AGGR_STRATEGY = "momentum_scalp_aggr"
 AGGR_LEDGER_NAME = "paper_momentum_scalp_aggr.jsonl"
-AGGR_NAME = "Momentum scalper · aggressive (8 pts / 60 s) · 50 lots"
-AGGR_MOVE_PTS, AGGR_PRESSURE = 8.0, 1.0
+AGGR_NAME = "Momentum scalper · aggressive (8 pts / 60 s, no order-book check) · 1 lot"
+# 2 Jan 2027 (operator: "more trades a day"): order-book check off (was >= 1); tick test ~43 trades a day, -Rs 79 a lot.
+AGGR_MOVE_PTS, AGGR_PRESSURE = 8.0, 0.0
 
 
 def paper_momentum_scalp_enabled() -> bool:
@@ -70,7 +71,8 @@ class PaperMomentumScalp(PaperIndicatorVote):
     trend_minute: str = ""
     last_signal: dict[str, Any] | None = None
     move_pts: float = MOVE_PTS
-    pressure_min: float = PRESSURE
+    pressure_min: float = PRESSURE  # 0 = no order-book check
+    lots: int = 1
 
     def on_tick(self, *, now: datetime, spot: float | None, pressure: float | None, minute_feed: dict[str, Any],
                 book: QuoteSource) -> dict[str, Any] | None:
@@ -116,17 +118,18 @@ class PaperMomentumScalp(PaperIndicatorVote):
             return None
         self.last_signal = {"at": now.strftime("%H:%M:%S"), "side": side, "move": round(move, 2),
                             "pressure": round(pressure, 3) if pressure else None}
-        if pressure is None:
+        if self.pressure_min > 0 and pressure is None:
             self.last_reject = "no order-book pressure (future's buy / sell quantity missing)"
             return None
-        if (side > 0 and pressure < self.pressure_min) or (side < 0 and pressure > 1 / self.pressure_min):
+        if self.pressure_min > 0 and ((side > 0 and pressure < self.pressure_min)
+                                      or (side < 0 and pressure > 1 / self.pressure_min)):
             self.last_reject = f"pressure {pressure:.2f} against the move"
             return None
         leg = "ce" if side > 0 else "pe"
         v = {"nifty": round(float(spot), 2), "votes": {"ema_trend": self.trend, "move_60s": round(move, 2),
-                                                        "pressure": round(pressure, 3)},
+                                                        "pressure": round(pressure, 3) if pressure else None},
              "sum": side, "bar": hm,
-             "why": f"NIFTY {move:+.1f} pts in {WINDOW_S}s with the EMA9/21 trend, future buy/sell qty {pressure:.2f}"}
+             "why": f"NIFTY {move:+.1f} pts in {WINDOW_S}s with the EMA9/21 trend, future buy/sell qty {pressure if pressure else float('nan'):.2f}"}
         ev = self._buy(now, minute_feed, book, leg, v)
         return ev
 
@@ -138,11 +141,12 @@ class PaperMomentumScalp(PaperIndicatorVote):
         snap.pop("last_vote", None)
         snap["trend"] = {1: "UP", -1: "DOWN"}.get(self.trend, "—")
         snap["last_signal"] = self.last_signal
+        book_rule = (f"the future's buy/sell qty ≥ {self.pressure_min:g} (≤ {1 / self.pressure_min:.2f} down)"
+                     if self.pressure_min > 0 else "no order-book check")
         snap["window"] = (f"every second {FIRST_ENTRY}-{LAST_ENTRY}: NIFTY ≥ {self.move_pts:g} pts in {WINDOW_S}s with the "
-                          f"EMA9/21 trend and the future's buy/sell qty ≥ {self.pressure_min:g} (≤ {1 / self.pressure_min:.2f} "
-                          f"down) → "
-                          f"{self.lots} lots ATM CE / PE at the ask · stop −{self.stop_pts:g}; at each "
+                          f"EMA9/21 trend, {book_rule} → "
+                          f"{self.lots} lot{'s' if self.lots != 1 else ''} ATM CE / PE at the ask · stop −{self.stop_pts:g}; at each "
                           f"+{self.target_step:g} the stop locks {self.lock_pts:g} below, target +{self.target_step:g} "
                           f"more · time stop {HOLD_S // 60} min · square-off {EXIT_AT} · tick test (1 lot) "
-                          + ("−₹43 a trade" if self.move_pts >= MOVE_PTS else "−₹68 to −₹79 a trade"))
+                          + ("−₹43 a trade" if self.move_pts >= MOVE_PTS else "≈ −₹79 a trade, ~43 a day"))
         return snap

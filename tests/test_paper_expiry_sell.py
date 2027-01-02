@@ -487,3 +487,25 @@ def test_sensex_eve_close_strangle_entry_window_and_event_night_skip(tmp_path: P
     assert frame(skip, t(EVE, "15:26"), chain()) is None and skip.last_reject == "event_night"
     assert [e["reason"] for e in ledger(skip)] == ["event_night"]
     assert frame(skip, t(EVE, "15:27"), chain()) is None and len(ledger(skip)) == 1  # decided once
+
+
+def test_hmm_regime_state_before_a_day(tmp_path) -> None:
+    import json
+    from atlas_lite.hmm_regime import state_before, state_from_file
+    daily = {}
+    c, v = 25000.0, 13.0
+    for i in range(25):  # quiet days: small moves, ~0.6% ranges, flat VIX
+        d = f"2026-12-{i + 1:02d}"
+        daily[d] = {"o": c, "h": c * 1.003, "l": c * 0.997, "c": c * (1.001 if i % 2 else 0.999), "vix_close": v}
+        c = daily[d]["c"]
+    s = state_before("2026-12-26", daily)
+    assert s and s["state"] == "calm" and abs(sum(s["p"].values()) - 1) < 0.01
+    wild = dict(daily)
+    for i, d in enumerate(("2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25")):
+        wild[d] = {"o": c, "h": c * 1.03, "l": c * 0.97, "c": c * (0.97 if i % 2 else 1.03), "vix_close": 13 + 4 * (i + 1)}
+    assert state_before("2026-12-26", wild)["state"] != "calm"
+    assert state_before("2026-12-05", daily) is None  # too few rows
+    p = tmp_path / "vol_buy_daily.json"
+    p.write_text(json.dumps(daily))
+    assert state_from_file("2026-12-26", p)["state"] == "calm"
+    assert state_from_file("2026-12-26", tmp_path / "missing.json") is None

@@ -132,6 +132,7 @@ BOOKS: dict[str, dict[str, Any]] = {
                                   "dist": 0.005, "wing_pct": None, "stop": 0.5, "min_vix": None,
                                   "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
                                   "skip_expiries": (), "lots": 50,  # paper 50 lots from 1 Jan 2027 (operator's call)
+                                  "hmm_shadow": True,  # 2 Jan 2027: record the HMM regime on each trade (shadow)
                                   "name": "SENSEX eve-close strangle ±0.5% (15:25)"},
     # 1 Jan 2027 (operator's call: "let both books run"): the SENSEX rule above on NIFTY, as a paper COMPARISON. It
     # failed its backtests on NIFTY: real 1-minute prices Aug 2023 - Jul 2026 +Rs 125 a week (t 0.3), worst week -Rs 60k
@@ -141,6 +142,7 @@ BOOKS: dict[str, dict[str, Any]] = {
                                  "dist": 0.005, "wing_pct": None, "stop": 0.5, "min_vix": None,
                                  "entry_at": (15, 25), "entry_closed": (15, 29), "exit_at": (15, 14),
                                  "skip_expiries": (), "lots": 50,  # paper 50 lots from 1 Jan 2027 (operator's call)
+                                 "hmm_shadow": True,  # 2 Jan 2027: record the HMM regime on each trade (shadow)
                                  "name": "NIFTY eve-close strangle ±0.5% (15:25, comparison)"},
 }
 
@@ -200,6 +202,7 @@ class PaperExpirySell:
     size_up_vix: float | None = SIZE_UP_VIX
     lot_size: int = DEFAULT_LOT_SIZE
     lots: int = 1  # paper lots a trade (the live trade has its own size: live_lots())
+    hmm_shadow: bool = False  # record the HMM calm / normal / wild state on each open (never acts); 2 Jan 2027
     name: str = ""
     retired: bool = False  # no new trades; an open position still runs to its stops or the expiry close
     entry_at: tuple[int, int] = ENTRY_AT  # entry window [entry_at, entry_closed) and the expiry-day close (IST)
@@ -471,6 +474,7 @@ class PaperExpirySell:
             "credit_fill": credit, "entry": credit, "charges_open": charges_open,
             "stops": {leg.symbol: round(leg.entry * (1 + self.stop), 2) for leg in legs if leg.sign < 0},
             "reason": self._open_reason(lots, vix),
+            **({"hmm": self.hmm_state(pos.day)} if self.hmm_shadow else {}),
         })
         if ev is None:
             return None
@@ -616,6 +620,14 @@ class PaperExpirySell:
                 self._log.warning("%s live open failed: %s", self.strategy, exc)
         return ev
 
+    def hmm_state(self, day: str) -> dict[str, Any] | None:
+        """HMM regime known before `day` from vol_buy_daily.json beside the ledger (shadow: recorded, never acts)."""
+        try:
+            from atlas_lite.hmm_regime import state_from_file
+            return state_from_file(day, self.path.parent / "vol_buy_daily.json")
+        except Exception:  # noqa: BLE001 - a missing model or file never blocks a trade
+            return None
+
     def snapshot(self, book: QuoteSource | None = None) -> dict[str, Any]:
         pos = self.position
         body: dict[str, Any] = {
@@ -625,6 +637,11 @@ class PaperExpirySell:
             "entry_at": f"{self.entry_at[0]:02d}:{self.entry_at[1]:02d}", "exit_at": f"{self.exit_at[0]:02d}:{self.exit_at[1]:02d}",
             "last_reject": self.last_reject, "position": None, "retired": self.retired,
         }
+        if self.hmm_shadow:
+            today = datetime.now().strftime("%Y-%m-%d")
+            if getattr(self, "_hmm_day", None) != today:
+                self._hmm_day, self._hmm_today = today, self.hmm_state(today)
+            body["hmm"] = self._hmm_today
         if self.live_flag is not None:
             live = self.live  # the frame runs in a worker thread: read it once
             body["live"] = {"flag": self.live_flag.snapshot(), "lots": live_lots(),
