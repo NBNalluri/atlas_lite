@@ -40,6 +40,17 @@ NSE_HOLIDAYS = frozenset(
         "2026-11-10",  # Diwali Balipratipada (NSE list; NIFTY expiry moves to Mon 9 Nov)
         "2026-11-24",  # Guru Nanak Jayanti (NSE list; NIFTY expiry moves to Mon 23 Nov)
         "2026-12-25",  # Christmas
+        # 2027: NSE F&O circular 179/2026 (NSE/FAOP/78112, 22 Dec 2026), weekday holidays only
+        "2027-01-26",  # Republic Day (Tue)
+        "2027-03-10",  # Id-Ul-Fitr
+        "2027-03-22",  # Holi
+        "2027-03-26",  # Good Friday
+        "2027-04-14",  # Dr Baba Saheb Ambedkar Jayanti
+        "2027-04-15",  # Shri Ram Navami
+        "2027-04-19",  # Shri Mahavir Jayanti
+        "2027-05-17",  # Bakri Id
+        "2027-06-16",  # Muharram
+        "2027-10-29",  # Diwali Laxmi Pujan (Muhurat session only)
     }
 )
 
@@ -76,6 +87,7 @@ KNOWN_BOOKS = (
     "indicator_vote",
     "momentum_scalp",
     "momentum_scalp_aggr",
+    "turn_of_month",
     "size_colour",
     "vol_buy",
     "vol_buy_r125",

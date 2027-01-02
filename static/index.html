@@ -2536,6 +2536,9 @@
           <article class="book-card" data-src="momentumScalpAggrLine" data-title="Momentum scalper · aggressive (8 pts / 60 s) · 50 lots">
             <div class="history-detail book-src" id="momentumScalpAggrLine">Momentum scalper · aggressive (8 pts / 60 s) · 50 lots: —</div>
           </article>
+          <article class="book-card" data-src="turnOfMonthLine" data-title="Turn of the month · long NIFTY day −2 → +3 · 1 lot">
+            <div class="history-detail book-src" id="turnOfMonthLine">Turn of the month · long NIFTY day −2 → +3 · 1 lot: —</div>
+          </article>
           <article class="book-card" data-src="darvasStLine" data-title="Darvas box + Supertrend · afternoon trend days">
             <div class="history-detail book-src" id="darvasStLine">Darvas box + Supertrend · afternoon trend days: —</div>
           </article>
@@ -7341,6 +7344,23 @@
         + (g.last_reject && !p ? ` · ${g.last_reject}` : "");
     }
 
+    // Turn of the month (paper only): long 1 lot NIFTY from day -2 to day +3 of each month's turn.
+    function renderTurnOfMonth(g) {
+      const line = document.getElementById("turnOfMonthLine");
+      if (!line) return;
+      const name = g.name || "Turn of the month · long NIFTY day −2 → +3 · 1 lot";
+      if (!g.enabled) {
+        line.textContent = `${name} · off (ATLAS_LITE_PAPER_TURN_OF_MONTH=0)`;
+        return;
+      }
+      const p = g.position;
+      const head = p ? `LONG ${p.qty} from ${p.entry} (${p.entry_day}) · out ${p.exit_day} 15:25 · open PnL ${p.open_pnl ?? "—"}`
+        : `FLAT · next entry ${g.next_entry || "—"} 15:25`;
+      const lt = g.last_trade;
+      const last = lt ? ` · last: ${lt.entry_day} → ${lt.day} ${lt.pts > 0 ? "+" : ""}${lt.pts} pts, PnL ${lt.pnl}` : "";
+      line.textContent = `${name} · ${head} · ${g.trades ?? 0} trades (${g.won ?? 0} won), total ${g.realized_total ?? 0}${last}`;
+    }
+
     // Darvas box + Supertrend (paper only): 15-min box break with the day's trend, out on a Supertrend flip.
     function renderDarvasSt(g) {
       const line = document.getElementById("darvasStLine");
@@ -7840,6 +7860,7 @@
         renderIndicatorVote(paper.indicator_vote || {});
         renderMomentumScalp(paper.momentum_scalp || {});
         renderMomentumScalp(paper.momentum_scalp_aggr || {}, "momentumScalpAggrLine");
+        renderTurnOfMonth(paper.turn_of_month || {});
         renderSizeColour(paper.size_colour || {});
         renderVolBuy(paper.vol_buy || {});
         renderVolBuy(paper.vol_buy_r125 || {}, "volBuyR125Line", "Vol-buy R ≥ 1.25 · bid/ask mid (comparison)");
@@ -8358,7 +8379,7 @@
     // ---- paper positions on the option chain and the chart (display only) ----
     // One selector filters both: "off", "all" or a single book. Kept light: small triangles, P&L only on exits.
     const PAPER_SHORT = {
-      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", momentum_scalp: "Scalp", momentum_scalp_aggr: "Scalp+", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
+      llm_buyer: "LLM", g2t10: "G2T10", model_vote: "Vote", model_vote_aggr: "Vote+", darvas_st: "Darvas", supertrend_1m: "ST1m", indicator_vote: "IndVote", momentum_scalp: "Scalp", momentum_scalp_aggr: "Scalp+", turn_of_month: "TOM", size_colour: "SizeCol", vol_buy: "VolBuy", vol_buy_r125: "VolBuy1.25", us_fade: "USfade", stretch_1400: "14stretch", stretch_060_1510: "Str0.6", llm_buy_v2: "LLMv2", llm_buy_v3: "LLMv3", expiry_eve_strangle_1pct: "Eve1%", expiry_eve_strangle: "Eve0.5%",
       expiry_day_straddle: "ExpDay", sensex_expiry_day_strangle: "SX", sensex_expiry_day_straddle: "SXstr",
       daily_strangle_05: "D0.5%", daily_premium50: "D₹50", expiry_afternoon_straddle: "Exp13", sensex_eve_close_strangle: "SXeve", nifty_eve_close_strangle: "NFeve",
     };

@@ -302,7 +302,7 @@ def test_agent_gate_store_pause_blocks_entries(tmp_path: Path) -> None:
     # 2 Dec 2026 shrink: only the active books are listed.
     assert sorted(snap["gates"]) == ["darvas_st", "expiry_afternoon_straddle", "expiry_day_straddle",
                                      "expiry_eve_strangle_1pct", "indicator_vote", "llm_buy_v3", "model_vote", "model_vote_aggr",
-                                     "momentum_scalp", "momentum_scalp_aggr", "nifty_eve_close_strangle", "sensex_eve_close_strangle", "size_colour", "supertrend_1m", "vol_buy", "vol_buy_r125"]
+                                     "momentum_scalp", "momentum_scalp_aggr", "nifty_eve_close_strangle", "sensex_eve_close_strangle", "size_colour", "supertrend_1m", "turn_of_month", "vol_buy", "vol_buy_r125"]
 
 
 def test_next_session_end_skips_weekend_and_nse_holiday() -> None:
